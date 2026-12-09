@@ -323,7 +323,7 @@ func (c *lazyChrome) GetRelationSet() ([]testRelation, *dbus.Error) {
 
 type lazyChromeFrame struct{ app *lazyChrome }
 
-func (*lazyChromeFrame) GetState() ([]uint32, *dbus.Error) { return []uint32{1 << 12, 0}, nil }
+func (*lazyChromeFrame) GetState() ([]uint32, *dbus.Error) { return []uint32{1<<12 | 1<<1, 0}, nil }
 func (*lazyChromeFrame) GetRole() (uint32, *dbus.Error)    { return 23, nil }
 func (f *lazyChromeFrame) GetChildren() ([]reference, *dbus.Error) {
 	f.app.mu.Lock()
@@ -587,5 +587,66 @@ func TestTerminalColorComponents(t *testing.T) {
 		if got != tc.want || ok != (tc.want != "") {
 			t.Fatalf("%q => %q,%v; want %q", tc.value, got, ok, tc.want)
 		}
+	}
+}
+
+type countingWindow struct {
+	mu       sync.Mutex
+	active   bool
+	children int
+	bus      string
+}
+
+func (w *countingWindow) GetState() ([]uint32, *dbus.Error) {
+	if w.active {
+		return []uint32{1 << 1, 0}, nil
+	}
+	return []uint32{0, 0}, nil
+}
+func (w *countingWindow) GetChildren() ([]reference, *dbus.Error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.children++
+	return []reference{{w.bus, "/field"}}, nil
+}
+
+type windowedApp struct{ windows []reference }
+
+func (*windowedApp) GetState() ([]uint32, *dbus.Error)         { return []uint32{0, 0}, nil }
+func (a *windowedApp) GetChildren() ([]reference, *dbus.Error) { return a.windows, nil }
+func (*windowedApp) GetRelationSet() ([]testRelation, *dbus.Error) {
+	return nil, nil
+}
+
+// Discovery runs as synchronous calls into each application, including
+// gnome-shell (the compositor). Inactive top-level windows must be pruned with
+// their subtree rather than walked, or polling stalls the cursor.
+func TestDiscoverSkipsInactiveWindows(t *testing.T) {
+	registry, ctx, address := privateTextBus(t)
+	appConn, err := dbus.Connect(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer appConn.Close()
+	bus := appConn.Names()[0]
+	inactive := &countingWindow{bus: bus}
+	app := &windowedApp{windows: []reference{{bus, "/inactive"}}}
+	root := &fakeRegistry{fakeAccessible: fakeAccessible{root: true}, children: []reference{{bus, "/org/a11y/atspi/accessible/root"}}}
+	exportTextObject(t, registry, root, "/org/a11y/atspi/accessible/root", accessible)
+	exportTextObject(t, registry, root, "/org/a11y/atspi/registry", "org.a11y.atspi.Registry")
+	exportTextObject(t, appConn, app, "/org/a11y/atspi/accessible/root", accessible)
+	exportTextObject(t, appConn, inactive, "/inactive", accessible)
+	backend, err := Native(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	if got := backend.(*atspi).discover(ctx); got.Bus != "" {
+		t.Fatalf("discovered %v inside an inactive window", got)
+	}
+	inactive.mu.Lock()
+	defer inactive.mu.Unlock()
+	if inactive.children != 0 {
+		t.Fatalf("walked an inactive window's subtree %d times", inactive.children)
 	}
 }

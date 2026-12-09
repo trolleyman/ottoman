@@ -103,13 +103,27 @@ func (a *atspi) locked(ctx context.Context) bool {
 	// A session without an observable lock state is not safe to mirror.
 	return true
 }
+
+// discover finds the focused editable control when no focus event has named
+// it. Top-level windows that are not ACTIVE are pruned with their whole
+// subtree: every query is a synchronous call into the owning application, and
+// gnome-shell - the compositor itself - exposes ~2000 accessible nodes. Walking
+// all of them once a second stalled the cursor and scrolling in a regular hitch.
 func (a *atspi) discover(ctx context.Context) reference {
-	queue := []reference{{"org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root"}}
+	type node struct {
+		ref   reference
+		depth int // 0 registry root, 1 application, 2 top-level window
+	}
+	queue := []node{{reference{"org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root"}, 0}}
 	for count := 0; len(queue) > 0 && count < 2048 && ctx.Err() == nil; count++ {
-		r := queue[0]
+		n := queue[0]
 		queue = queue[1:]
+		r := n.ref
 		states, err := a.states(ctx, r)
 		if err != nil {
+			continue
+		}
+		if n.depth == 2 && !state(states, 1) { // ATSPI_STATE_ACTIVE
 			continue
 		}
 		if state(states, 12) && a.inActiveWindow(ctx, r) {
@@ -129,7 +143,9 @@ func (a *atspi) discover(ctx context.Context) reference {
 		}
 		var children []reference
 		if a.object(r).CallWithContext(ctx, accessible+".GetChildren", 0).Store(&children) == nil {
-			queue = append(queue, children...)
+			for _, c := range children {
+				queue = append(queue, node{c, n.depth + 1})
+			}
 		}
 	}
 	return reference{}
