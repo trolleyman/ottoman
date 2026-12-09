@@ -17,8 +17,15 @@ export function createTrackpadConnection(
   let disposed = false;
   let connected = false;
   let suspended = document.visibilityState === "hidden";
+  let handshake: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  // Retry quickly at first: a dropped socket after the phone wakes or changes
+  // network usually reconnects at once, so a flat 3s wait read as "stuck".
+  const retryDelay = () => [250, 1000, 2000][Math.min(failures, 2)] + (failures > 2 ? 1000 : 0);
 
   const closeSocket = () => {
+    clearTimeout(handshake);
+    handshake = undefined;
     if (!socket) return;
     socket.onclose = null;
     socket.onmessage = null;
@@ -36,12 +43,26 @@ export function createTrackpadConnection(
     onState({ connected: false, connecting: true });
     const current = new WebSocket(url);
     socket = current;
-    current.onclose = () => {
+    const failed = () => {
       if (disposed || socket !== current) return;
+      clearTimeout(handshake);
+      handshake = undefined;
       connected = false;
       onState({ connected: false, connecting: false });
-      retry = setTimeout(connect, 3000);
+      retry = setTimeout(connect, retryDelay());
+      failures++;
     };
+    current.onclose = failed;
+    // A handshake that never completes (half-open connection after resume, a
+    // proxy waiting on an unreachable agent) fires no close event for a long
+    // time. Give up and retry rather than showing "Connecting" indefinitely.
+    handshake = setTimeout(() => {
+      if (connected || socket !== current) return;
+      current.onclose = null;
+      current.onmessage = null;
+      current.close();
+      failed();
+    }, 5000);
     current.onmessage = (event) => {
       if (disposed || socket !== current) return;
       let message: TrackpadMessage;
@@ -52,8 +73,13 @@ export function createTrackpadConnection(
         return;
       }
       // An agent message, rather than just the proxy handshake, proves it is live.
-      connected = true;
-      onState({ connected: true, connecting: false });
+      if (!connected) {
+        connected = true;
+        failures = 0;
+        clearTimeout(handshake);
+        handshake = undefined;
+        onState({ connected: true, connecting: false });
+      }
       onMessage(message);
     };
   };

@@ -62,6 +62,10 @@ type Controller struct {
 	// orchestrator checks, while one is armed.
 	pending             pendingLayout
 	pendingPollInterval time.Duration
+
+	// localTV caches each mirrored TV's live state for the agent-down
+	// /api/monitors fallback, refreshed in the background (see tv.go).
+	localTV localTVCache
 }
 
 // Ensure Controller implements StrictServerInterface
@@ -144,6 +148,19 @@ func New(config *config.ControllerConfig) (*Controller, error) {
 		config: config,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
+			// The agent is on the LAN: if it hasn't accepted the connection in a
+			// couple of seconds the desktop is off. Without a dial bound every
+			// proxied call burned the full 10s on a black-holed SYN before any
+			// fallback (such as the mirrored TV) could answer.
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				DialContext:           (&net.Dialer{Timeout: agentDialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+				ForceAttemptHTTP2:     true,
+				MaxIdleConns:          16,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   5 * time.Second,
+				ExpectContinueTimeout: time.Second,
+			},
 		},
 		auth:          common.NewAuthenticator(config.AuthToken, config.LocalAuthRequired()),
 		agentBase:     agentBase,
@@ -682,6 +699,13 @@ func (c *Controller) SimState(ctx context.Context, request api.SimStateRequestOb
 	}, nil
 }
 
+// agentDialTimeout bounds how long any request waits to reach the agent.
+const agentDialTimeout = 2 * time.Second
+
+// trackpadDialTimeout bounds the controller's dial to the agent's trackpad
+// socket. A LAN agent answers in milliseconds; anything slower is down.
+const trackpadDialTimeout = 3 * time.Second
+
 // handleTrackpadWebSocket handles WebSocket connections for the trackpad
 func (c *Controller) handleTrackpadWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Accept browser WebSocket
@@ -703,7 +727,12 @@ func (c *Controller) handleTrackpadWebSocket(w http.ResponseWriter, r *http.Requ
 	}
 
 	ctx := r.Context()
-	clientConn, _, err := websocket.Dial(ctx, clientURL, dialOpts)
+	// Bound the dial: when the desktop is asleep its address black-holes the
+	// SYN, and without a deadline the browser sat at "Connecting" for the whole
+	// TCP connect timeout (minutes) instead of failing fast and retrying.
+	dialCtx, cancelDial := context.WithTimeout(ctx, trackpadDialTimeout)
+	clientConn, _, err := websocket.Dial(dialCtx, clientURL, dialOpts)
+	cancelDial()
 	if err != nil {
 		log.Printf("Trackpad proxy: failed to connect to client: %v", err)
 		browserConn.Close(websocket.StatusInternalError, "client unreachable")

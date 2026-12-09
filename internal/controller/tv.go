@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -157,6 +158,77 @@ func (c *Controller) localSetBacklight(ctx context.Context, edid string, brightn
 	return "backlight updated via Pi", nil
 }
 
+// localTVTTL is how long a cached TV state is served before a background
+// refresh; localTVFirstWait is how long a request waits for the very first
+// sample of a TV so the card doesn't arrive empty.
+const (
+	localTVTTL       = 10 * time.Second
+	localTVFirstWait = 1500 * time.Millisecond
+)
+
+type localTVSample struct {
+	state         api.MonitorTVState
+	haveState     bool
+	backlight     int
+	haveBacklight bool
+	at            time.Time
+}
+
+type localTVCache struct {
+	mu         sync.Mutex
+	samples    map[string]localTVSample
+	refreshing map[string]chan struct{}
+}
+
+// localTVState returns a TV's cached live state, refreshing it in the
+// background when stale. The dials behind it take up to 4s each when the TV is
+// off; doing them inline made the agent-down /api/monitors outlast the
+// server's write timeout, so the TV vanished from the UI until it was on.
+func (c *Controller) localTVState(edid string) (localTVSample, bool) {
+	lc := &c.localTV
+	lc.mu.Lock()
+	if lc.samples == nil {
+		lc.samples = map[string]localTVSample{}
+		lc.refreshing = map[string]chan struct{}{}
+	}
+	sample, have := lc.samples[edid]
+	done, inflight := lc.refreshing[edid]
+	if (!have || time.Since(sample.at) > localTVTTL) && !inflight {
+		done = make(chan struct{})
+		lc.refreshing[edid] = done
+		go c.refreshLocalTV(edid, done)
+	}
+	lc.mu.Unlock()
+	if have {
+		return sample, true
+	}
+	select {
+	case <-done:
+	case <-time.After(localTVFirstWait):
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	sample, have = lc.samples[edid]
+	return sample, have
+}
+
+func (c *Controller) refreshLocalTV(edid string, done chan struct{}) {
+	ctx := context.Background()
+	var sample localTVSample
+	sample.state, sample.haveState = c.tv.StateFor(ctx, edid)
+	// A TV that's off can't report its backlight; skip the second dial.
+	if sample.haveState && sample.state.On {
+		sample.backlight, sample.haveBacklight = c.tv.Backlight(ctx, edid)
+	}
+	sample.at = time.Now()
+	lc := &c.localTV
+	lc.mu.Lock()
+	lc.samples[edid] = sample
+	delete(lc.refreshing, edid)
+	lc.mu.Unlock()
+	close(done)
+}
+
 // localTVMonitors synthesises the /api/monitors response from the mirrored TV
 // registry, with each TV's live state, so the web UI still shows and controls
 // the TVs when the agent is down. Returns nil if the mirror is unavailable.
@@ -185,11 +257,15 @@ func (c *Controller) localTVMonitors(ctx context.Context) []api.Monitor {
 		if e.TV != nil {
 			mon.Tv = &api.TVConn{Type: &e.TV.Type, Host: &e.TV.Host, Mac: &e.TV.Mac}
 		}
-		if st, ok := c.tv.StateFor(ctx, e.Edid); ok {
-			mon.TvState = &st
-		}
-		if brightness, ok := c.tv.Backlight(ctx, e.Edid); ok {
-			mon.Brightness = &brightness
+		if sample, ok := c.localTVState(e.Edid); ok {
+			if sample.haveState {
+				st := sample.state
+				mon.TvState = &st
+			}
+			if sample.haveBacklight {
+				b := sample.backlight
+				mon.Brightness = &b
+			}
 		}
 		monitors = append(monitors, mon)
 	}

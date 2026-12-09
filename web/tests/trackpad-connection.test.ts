@@ -97,14 +97,31 @@ describe("trackpad connection lifecycle", () => {
     connection.dispose();
   });
 
-  test("retries a dropped connection after the delay", () => {
+  test("retries a dropped connection quickly, then backs off", () => {
     const { connection, socket, state } = setup();
     socket.message('{"type":"connected"}');
     socket.onclose!();
     expect(state).toHaveBeenLastCalledWith({ connected: false, connecting: false });
-    jest.advanceTimersByTime(2999);
+    jest.advanceTimersByTime(249);
     expect(FakeWebSocket.instances).toHaveLength(1);
     jest.advanceTimersByTime(1);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    FakeWebSocket.instances[1].onclose!();
+    jest.advanceTimersByTime(999);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    jest.advanceTimersByTime(1);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    connection.dispose();
+  });
+
+  test("gives up on a handshake that never completes", () => {
+    const { connection, socket, state } = setup();
+    jest.advanceTimersByTime(4999);
+    expect(socket.close).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    expect(state).toHaveBeenLastCalledWith({ connected: false, connecting: false });
+    jest.advanceTimersByTime(250);
     expect(FakeWebSocket.instances).toHaveLength(2);
     connection.dispose();
   });
