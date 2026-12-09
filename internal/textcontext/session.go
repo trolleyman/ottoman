@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log"
+	"os"
 	"reflect"
 	"time"
 	"unicode/utf8"
@@ -123,6 +125,13 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 			revision++
 		}
 		previous = next
+		if debugInput && (changed || force) {
+			req := 0
+			if request != nil {
+				req = *request
+			}
+			log.Printf("text-diag publish rev=%d req=%d rejected=%v len=%d sel=%d-%d", revision, req, rejected, utf8.RuneCountInString(next.Value), next.Start, next.End)
+		}
 		if changed || force {
 			v := api.TrackpadMessageTextContext{Type: api.Textcontext, FieldId: field, Revision: revision, Value: next.Value, SelectionStart: next.Start, SelectionEnd: next.End, WindowStart: next.WindowStart, Editable: next.Editable, Multiline: next.Multiline, Available: next.Available, Protected: next.Protected, Password: next.Password, MaskedLength: next.MaskedLength, Terminal: next.Terminal, TerminalColors: next.TerminalColors, RequestId: request}
 			if rejected {
@@ -198,6 +207,7 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 			}
 			if c.edit != nil {
 				e := c.edit
+				editStart := time.Now()
 				publish(read(), false, nil, false)
 				invalid := !enabled || backend == nil || !previous.Available || !previous.Editable || e.FieldId != field || e.Start < previous.WindowStart || e.End < e.Start || e.End > previous.WindowStart+utf8.RuneCountInString(previous.Value) || utf8.RuneCountInString(e.Text) > 4096
 				// Out of date only: the field moved on (often just a late
@@ -225,6 +235,11 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 				} else {
 					result = read()
 				}
+				if debugInput {
+					log.Printf("text-diag edit req=%d base=%d rev=%d range=%d-%d insert=%d selection=%v -> invalid=%v stale=%v applied=%v rejected=%v in %s",
+						e.RequestId, e.BaseRevision, revision, e.Start, e.End, utf8.RuneCountInString(e.Text), e.SelectionOnly != nil && *e.SelectionOnly,
+						invalid, stale, applied, rejected, time.Since(editStart).Round(time.Millisecond))
+				}
 				publish(result, true, &e.RequestId, rejected, func(v *api.TrackpadMessageTextContext) {
 					if stale {
 						v.Stale = &stale
@@ -243,6 +258,10 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 }
 
 var ErrUnavailable = errors.New("accessible text unavailable")
+
+// debugInput logs edit timing and outcomes (lengths and offsets only, never
+// text) when OTTOMAN_DEBUG_INPUT is set; see agent/inputdiag.go.
+var debugInput = os.Getenv("OTTOMAN_DEBUG_INPUT") != ""
 
 // Compare metadata values, including colour runs and optional password counts,
 // so stable snapshots do not repeat updates or revive dismissed previews.

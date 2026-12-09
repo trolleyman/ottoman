@@ -955,11 +955,17 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(ctx, websocket.MessageText, data)
 	})
 
+	diag := newInputDiagnostics()
+	defer diag.flush()
+
 	// Read loop
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			break
+		}
+		if diag.observe(data) {
+			continue
 		}
 
 		var msg api.TrackpadMessage

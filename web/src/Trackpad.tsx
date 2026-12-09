@@ -284,6 +284,11 @@ function TouchArea({
     setTypingContext((value) => value + 1);
   }, [connected, settings.mirrorFocusedText, textContext?.fieldId, textContext?.protected, textContext?.password]);
   useEffect(() => {
+    // Text diagnostics: what the field shows, by length and offsets only.
+    if (!remote?.available) return;
+    send({ type: "debug", kind: "view", len: Array.from(remote.value).length, sel: [remote.selectionStart, remote.selectionEnd], rev: remote.revision, t: Math.round(performance.now()) } as unknown as TrackpadMessage);
+  }, [remote, send]);
+  useEffect(() => {
     // A native text/caret notification is activity even without phone input.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (remote?.available || remote?.password) showDraftIndicator();
