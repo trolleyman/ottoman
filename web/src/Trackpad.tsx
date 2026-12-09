@@ -161,6 +161,9 @@ function TouchArea({
   const lastGestureAllowsDrag = useRef(false);
   const gestureMoved = useRef(false);
   const scrollVelocity = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Sub-pixel scroll carried between messages: rounding each frame on its own
+  // discarded slow movement entirely and made the tail of inertia stall.
+  const scrollRemainder = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const inertiaFrame = useRef(0);
   const lastScrollTime = useRef(0);
 
@@ -712,6 +715,18 @@ function TouchArea({
     else inputRef.current?.focus();
   };
 
+  const sendScroll = (dx: number, dy: number) => {
+    const carry = scrollRemainder.current;
+    carry.x += dx;
+    carry.y += dy;
+    const x = Math.trunc(carry.x);
+    const y = Math.trunc(carry.y);
+    if (!x && !y) return;
+    carry.x -= x;
+    carry.y -= y;
+    send({ type: "mousescroll", dx: x, dy: y, precise: true });
+  };
+
   const onTouchStart = (e: React.TouchEvent) => {
     cancelRightClick(); rightClicked.current = false;
     e.preventDefault();
@@ -740,6 +755,7 @@ function TouchArea({
       twoFingerLastX.current = midX;
       twoFingerLastY.current = midY;
       scrollVelocity.current = { x: 0, y: 0 };
+      scrollRemainder.current = { x: 0, y: 0 };
       lastScrollTime.current = performance.now();
       // Do not let the remaining finger inherit stale single-finger movement
       // state when one finger is lifted at the end of a scroll.
@@ -809,7 +825,10 @@ function TouchArea({
     const slop = settings.holdRightClick && !continuingTap.current && !isDragging.current ? settings.rightClickSlop : 6;
     if (touch && touchStartPos.current && Math.hypot(touch.clientX - touchStartPos.current.x, touch.clientY - touchStartPos.current.y) >= slop) { gestureMoved.current = true; cancelRightClick(); }
     const now = performance.now();
-    if (now - lastMoveTime.current < 16) return;
+    // Coalesce only genuinely redundant events. A 16ms gate dropped every
+    // other touchmove on 60Hz phones (events arrive with jitter around
+    // 16.7ms), halving the scroll/cursor update rate.
+    if (now - lastMoveTime.current < 6) return;
     lastMoveTime.current = now;
 
     // Two-finger scroll
@@ -848,15 +867,8 @@ function TouchArea({
         lastScrollTime.current = now;
       }
 
-      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        twoFingerMoved.current = true;
-        send({
-          type: "mousescroll",
-          dx: Math.round(-dx),
-          dy: Math.round(-dy),
-          precise: true,
-        });
-      }
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) twoFingerMoved.current = true;
+      sendScroll(-dx, -dy);
       return;
     }
 
@@ -937,14 +949,7 @@ function TouchArea({
               return;
             }
 
-            const dx = cx * dt;
-            const dy = cy * dt;
-            send({
-              type: "mousescroll",
-              dx: Math.round(-dx),
-              dy: Math.round(-dy),
-              precise: true,
-            });
+            sendScroll(-cx * dt, -cy * dt);
             inertiaFrame.current = requestAnimationFrame(step);
           };
           inertiaFrame.current = requestAnimationFrame(step);
