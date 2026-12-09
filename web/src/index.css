@@ -284,4 +284,6 @@ html{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.native-drag-caret{pos
 
 .remote-native-text.remote-native-hidden{height:1px;min-height:0}
 
-.remote-audio-output{margin:0 0 4px}
+/* Layout and Output share a label column so their dropdowns are the same width. */
+.remote-layout>span{width:44px}
+.remote-layout:has(+.remote-audio-output){margin-bottom:12px}
