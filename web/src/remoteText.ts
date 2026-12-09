@@ -28,6 +28,8 @@ function replaceCompletion(pending: Pending, next: TextContext): boolean {
 /** How long the phone keeps showing its own text while waiting for the
  *  desktop to catch up, before deferring to whatever the desktop shows. */
 export const CATCH_UP_MS = 1500;
+/** How long a keystroke-driven change is held against desktop snapshots. */
+export const LOCAL_HOLD_MS = 1000;
 
 function editableContext(c: TextContext | null | undefined): c is TextContext {
   return !!c && c.available && c.editable && !c.protected && !c.password && !c.terminal;
@@ -54,6 +56,8 @@ export class RemoteText {
   /** When the phone started waiting for the desktop, while it waits. */
   private waitingSince: number | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** A keystroke-driven change the desktop hasn't shown yet (see expectLocal). */
+  private local: { until: number } | null = null;
 
   constructor(
     private send: (message: TrackpadMessage) => void,
@@ -62,8 +66,29 @@ export class RemoteText {
     private schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = (fn, ms) => setTimeout(fn, ms),
   ) {}
 
+  /** For fields driven by keystrokes rather than accessible edits: show
+   *  `view` now and hold it while the keys play out - the desktop passes
+   *  through intermediate carets and selections on the way, and reflecting
+   *  those reset the phone's selection under the user's finger. Released when
+   *  the desktop shows exactly this, or LOCAL_HOLD_MS after the last change. */
+  expectLocal(view: TextContext) {
+    this.view = view;
+    const until = this.now() + LOCAL_HOLD_MS;
+    this.local = { until };
+    this.schedule(() => {
+      if (this.local?.until !== until) return;
+      this.local = null;
+      if (this.context) this.view = this.context;
+      this.onChange(this.view);
+    }, LOCAL_HOLD_MS);
+  }
+
+  /** Whether a keystroke-driven change is still being held. */
+  get holding() { return this.local !== null; }
+
   clear() {
     clearTimeout(this.timer);
+    this.local = null;
     this.context = null; this.view = null; this.pending = []; this.inFlight = false;
     this.history.clear(); this.waitingSince = null;
   }
@@ -111,6 +136,20 @@ export class RemoteText {
   }
 
   receive(next: TextContext) {
+    if (this.local && !next.requestId) {
+      const view = this.view, ctx = this.context;
+      if (view && ctx && next.fieldId === ctx.fieldId && next.windowStart === ctx.windowStart &&
+        next.available && !next.protected && !next.password) {
+        this.context = next;
+        if (next.value === view.value && next.selectionStart === view.selectionStart && next.selectionEnd === view.selectionEnd) {
+          this.local = null;
+          this.view = next;
+          return;
+        }
+        if (this.now() < this.local.until) return; // keys still playing out
+      }
+      this.local = null;
+    }
     const first = this.pending[0];
     if (first && this.inFlight && next.requestId === first.message.requestId) {
       this.inFlight = false;

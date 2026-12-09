@@ -958,6 +958,14 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 	diag := newInputDiagnostics()
 	defer diag.flush()
 
+	// While the phone is sending input, answer with a tiny message every
+	// ~40ms. A phone that only transmits lets its Wi-Fi doze between the
+	// access point's delivery windows (~every 512ms), which stalled its input
+	// stream for ~100ms twice a second - the "hitch every half second".
+	// Downlink traffic keeps the radio awake. The web client ignores it.
+	keepalive := []byte(`{"type":"keepalive"}`)
+	var lastKeepalive time.Time
+
 	// Read loop
 	for {
 		_, data, err := conn.Read(ctx)
@@ -966,6 +974,12 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 		}
 		if diag.observe(data) {
 			continue
+		}
+		if now := time.Now(); now.Sub(lastKeepalive) >= 40*time.Millisecond {
+			lastKeepalive = now
+			if err := conn.Write(ctx, websocket.MessageText, keepalive); err != nil {
+				break
+			}
 		}
 
 		var msg api.TrackpadMessage

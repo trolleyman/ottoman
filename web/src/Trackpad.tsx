@@ -4,6 +4,7 @@ import { PreviewViewport } from "./PreviewViewport";
 import { TERMINAL_FONTS } from "./trackpadSettings";
 import { memo, useState, useEffect, useCallback, useRef } from "react";
 import { ReleaseVelocity } from "./releaseVelocity";
+import { planSelection } from "./richSelection";
 import {
   X,
 } from "lucide-react";
@@ -339,24 +340,61 @@ function TouchArea({
     [sendKeyPress, activeModifiers, dismissDraft, settings.previewNavigation],
   );
 
+  // The desktop selection this phone last produced with keystrokes, as anchor
+  // and focus (Shift+Arrow moves the focus). Lets a dragged handle be replayed
+  // as a few Shift+Arrows instead of rebuilding the selection every event.
+  const richSelection = useRef<{ fieldId: string; anchor: number; focus: number } | null>(null);
+  const richTarget = useRef<{ start: number; end: number } | null>(null);
+  const richTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastRichRequest = useRef<{ start: number; end: number } | null>(null);
+
   const selectRichText = useCallback((start: number, end: number) => {
-    const view = remoteModel.current!.view;
+    clearTimeout(richTimer.current);
+    richTarget.current = null;
+    const model = remoteModel.current!;
+    const view = model.view, ctx = model.context;
     if (!view?.available || view.editable || view.terminal || view.password || view.protected ||
       start < view.windowStart || end < start || end > view.windowStart + characterCount(view.value)) return false;
     const steps = (from: number, to: number) => {
       const text = Array.from(view.value).slice(Math.min(from, to) - view.windowStart, Math.max(from, to) - view.windowStart).join("");
       return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)).length;
     };
-    let cursor = view.selectionEnd;
-    if (view.selectionStart !== view.selectionEnd) {
-      sendKeyPress("ArrowRight"); cursor = Math.max(view.selectionStart, view.selectionEnd);
+    // While our own keys are in play, our record of what they produced is the
+    // truth. Otherwise trust it only if the desktop still agrees with it.
+    let current = richSelection.current;
+    if (!current || current.fieldId !== view.fieldId || (!model.holding && (!ctx ||
+      Math.min(current.anchor, current.focus) !== ctx.selectionStart || Math.max(current.anchor, current.focus) !== ctx.selectionEnd))) {
+      const base = ctx ?? view;
+      current = { fieldId: view.fieldId, anchor: base.selectionStart, focus: base.selectionEnd };
     }
-    for (let i = 0; i < steps(cursor, start); i++) sendKeyPress(start < cursor ? "ArrowLeft" : "ArrowRight");
-    for (let i = 0; i < steps(start, end); i++) sendKeyPress("ArrowRight", [Modifier.SHIFT]);
-    remoteModel.current!.view = { ...view, selectionStart: start, selectionEnd: end };
-    setRemote(remoteModel.current!.view);
+    // Which handle is moving: if the end stayed put, anchor there.
+    const previous = lastRichRequest.current;
+    const anchorAtEnd = !!previous && previous.end === end && previous.start !== start;
+    const plan = planSelection(current, start, end, steps, anchorAtEnd);
+    for (const k of plan.keys) sendKeyPress(k.key, k.shift ? [Modifier.SHIFT] : undefined);
+    richSelection.current = { fieldId: view.fieldId, ...plan.next };
+    lastRichRequest.current = { start, end };
+    model.expectLocal({ ...view, selectionStart: start, selectionEnd: end });
+    setRemote(model.view);
     return true;
   }, [sendKeyPress]);
+
+  // Handle drags report every intermediate range. Show each at once, but play
+  // the keys only once the handle settles briefly.
+  const scheduleRichSelection = useCallback((start: number, end: number) => {
+    const model = remoteModel.current!;
+    const view = model.view;
+    if (!view?.available || view.editable || view.terminal || view.password || view.protected) return;
+    richTarget.current = { start, end };
+    model.expectLocal({ ...view, selectionStart: start, selectionEnd: end });
+    setRemote(model.view);
+    clearTimeout(richTimer.current);
+    richTimer.current = setTimeout(() => {
+      const target = richTarget.current;
+      if (target) selectRichText(target.start, target.end);
+    }, 90);
+  }, [selectRichText]);
+  useEffect(() => () => clearTimeout(richTimer.current), []);
 
   const editRichText = useCallback((start: number, end: number, text: string) => {
     if (!selectRichText(start, end)) return;
@@ -366,7 +404,9 @@ function TouchArea({
     const chars = Array.from(view.value);
     const value = chars.slice(0, start - view.windowStart).join("") + text + chars.slice(end - view.windowStart).join("");
     const caret = start + characterCount(text);
-    remoteModel.current!.view = { ...view, value, selectionStart: caret, selectionEnd: caret };
+    remoteModel.current!.expectLocal({ ...view, value, selectionStart: caret, selectionEnd: caret });
+    richSelection.current = { fieldId: view.fieldId, anchor: caret, focus: caret };
+    lastRichRequest.current = { start: caret, end: caret };
     setRemote(remoteModel.current!.view);
   }, [selectRichText, sendKeyPress, send]);
 
@@ -435,7 +475,7 @@ function TouchArea({
         const end = view.windowStart + codePointOffset(input.value, input.selectionEnd);
         if (start !== view.selectionStart || end !== view.selectionEnd) {
           if (view.editable) replaceRemote(start, end, "", true);
-          else selectRichText(start, end);
+          else scheduleRichSelection(start, end);
         }
         return;
       }
@@ -461,7 +501,7 @@ function TouchArea({
         moveRemoteCursor(characterCount(input.value.slice(0, input.selectionEnd)));
       }
     },
-    [moveRemoteCursor, replaceRemote, selectRichText, showDraftIndicator, sendKeyPress, draftSelection],
+    [moveRemoteCursor, replaceRemote, scheduleRichSelection, showDraftIndicator, sendKeyPress, draftSelection],
   );
 
   useEffect(() => {

@@ -80,6 +80,9 @@ export function createTrackpadConnection(
         handshake = undefined;
         onState({ connected: true, connecting: false });
       }
+      // Wi-Fi keepalive from the agent (keeps the phone's radio awake while
+      // sending input); nothing to render.
+      if ((message as { type: string }).type === "keepalive") return;
       onMessage(message);
     };
   };
