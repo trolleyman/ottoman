@@ -745,7 +745,7 @@ func (c *Controller) handleTrackpadWebSocket(w http.ResponseWriter, r *http.Requ
 
 	// Bidirectional pipe
 	errc := make(chan error, 2)
-	go func() { errc <- pipeWebSocket(ctx, browserConn, clientConn) }()
+	go func() { errc <- pipeInput(ctx, browserConn, clientConn) }()
 	go func() { errc <- pipeWebSocket(ctx, clientConn, browserConn) }()
 
 	err = <-errc
@@ -757,6 +757,28 @@ func (c *Controller) ConnectTrackpad(ctx context.Context, request api.ConnectTra
 	// This should never be called since we register the handler directly
 	// But we need it to satisfy the StrictServerInterface
 	return nil, fmt.Errorf("WebSocket handler should be called directly")
+}
+
+// pipeInput is pipeWebSocket for the phone -> agent direction, with the input
+// timing diagnostics (OTTOMAN_DEBUG_INPUT) observed as they reach the Pi.
+func pipeInput(ctx context.Context, src, dst *websocket.Conn) error {
+	diag := common.NewInputDiagnostics("pi")
+	defer diag.Flush()
+	debug := common.InputDebugEnabled()
+	for {
+		msgType, data, err := src.Read(ctx)
+		if err != nil {
+			return err
+		}
+		diag.Observe(data)
+		start := time.Now()
+		if err := dst.Write(ctx, msgType, data); err != nil {
+			return err
+		}
+		if took := time.Since(start); debug && took > 30*time.Millisecond {
+			log.Printf("input-diag[pi] forwarding to the desktop took %s", took.Round(time.Millisecond))
+		}
+	}
 }
 
 // pipeWebSocket copies messages from src to dst until an error occurs.
