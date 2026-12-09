@@ -125,11 +125,13 @@ func (c *Controller) localSetPower(ctx context.Context, edid string, on bool) (s
 		if err := c.tv.PowerOn(edid); err != nil {
 			return "", err
 		}
+		c.forgetLocalTV(edid)
 		return "TV powering on via Pi", nil
 	}
 	if err := c.tv.PowerOff(ctx, edid); err != nil {
 		return "", err
 	}
+	c.forgetLocalTV(edid)
 	return "TV powering off via Pi", nil
 }
 
@@ -145,6 +147,7 @@ func (c *Controller) localSetVolume(ctx context.Context, edid string, volume *in
 			return "", err
 		}
 	}
+	c.forgetLocalTV(edid)
 	return "volume updated via Pi", nil
 }
 
@@ -155,7 +158,17 @@ func (c *Controller) localSetBacklight(ctx context.Context, edid string, brightn
 	if err := c.tv.SetBacklight(ctx, edid, brightness); err != nil {
 		return "", err
 	}
+	c.forgetLocalTV(edid)
 	return "backlight updated via Pi", nil
+}
+
+// forgetLocalTV drops a TV's cached state after a change made through the Pi,
+// so the next poll reports the new state rather than flipping the UI back to
+// the old one for up to localTVTTL.
+func (c *Controller) forgetLocalTV(edid string) {
+	c.localTV.mu.Lock()
+	delete(c.localTV.samples, edid)
+	c.localTV.mu.Unlock()
 }
 
 // localTVTTL is how long a cached TV state is served before a background

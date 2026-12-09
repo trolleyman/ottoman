@@ -13,6 +13,7 @@ import { Audio } from "./Audio";
 import { Layouts } from "./Layouts";
 import { ClientStatus } from "./ClientStatus";
 import { useMonitorPower } from "./useMonitorPower";
+import { PowerToggle } from "./PowerToggle";
 import { useStore } from "./store";
 import { loadSettings, savePreference } from "./preferences";
 import { useCoalescedSlider } from "./useCoalescedSlider";
@@ -30,7 +31,7 @@ function RemoteSlider({ label, value, onChange, brightness = false, controlRef, 
 
 function TVPower({ edid, on }: { edid: string; on: boolean }) {
   const power = useMonitorPower(edid, on);
-  return <button className="remote-tv-power" aria-label="TV power" aria-pressed={power.on} aria-busy={power.loading} disabled={power.loading} onClick={() => void power.toggle(!power.on)}><Power /></button>;
+  return <span className="remote-tv-power"><PowerToggle label={power.loading ? (power.on ? "TV turning on" : "TV turning off") : "TV power"} on={power.on} loading={power.loading} onChange={next => void power.toggle(next)} /></span>;
 }
 
 type Panel = "remote" | "settings" | "displays" | "audio" | "layouts" | "connection";

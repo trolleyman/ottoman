@@ -26,15 +26,18 @@ export function PowerToggle({
       title={label}
       disabled={disabled || loading}
       onClick={() => onChange(!on)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-default focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${on ? "bg-emerald-500/80" : "bg-zinc-600"
+      // While pending the knob has already moved to the target side, and the
+      // track turns amber until the device confirms; colours and position
+      // animate, the switch's size never changes.
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-300 cursor-pointer disabled:cursor-default focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${loading ? "bg-amber-500/70" : on ? "bg-emerald-500/80" : "bg-zinc-600"
         } ${disabled && !loading ? "opacity-40 disabled:cursor-not-allowed" : ""}`}
     >
       <span
-        className={`inline-flex h-5 w-5 items-center justify-center transform rounded-full bg-white shadow transition-transform ${on ? "translate-x-[22px]" : "translate-x-0.5"
+        className={`inline-flex h-5 w-5 items-center justify-center rounded-full bg-white shadow transition-transform duration-300 ease-out motion-reduce:transition-none ${on ? "translate-x-[22px]" : "translate-x-0.5"
           }`}
       >
         {loading && (
-          <span className="h-3 w-3 rounded-full border-2 border-zinc-300 border-t-zinc-500 animate-spin" />
+          <span className="h-3 w-3 rounded-full border-2 border-amber-200 border-t-amber-600 animate-spin" />
         )}
       </span>
     </button>

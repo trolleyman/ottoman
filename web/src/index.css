@@ -222,7 +222,7 @@ html{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.native-drag-caret{pos
 
 .custom-keyboard-shell[data-disconnected]{opacity:.45;pointer-events:none}
 
-.remote-menu h2 .remote-tv-power{margin-left:auto;width:32px;height:32px;display:grid;place-items:center;color:#9292a2}.remote-tv-power:disabled{opacity:.4}
+.remote-menu h2 .remote-tv-power{margin-left:auto;height:32px;display:flex;align-items:center}
 
 .pc-remote .remote-keyboard[data-keyboard-theme="light"]{background:#e4e4e7;border-color:#c4c4cc}.keyboard-clipboard-dialog{color:#e4e4e7}.clipboard-feedback{color:#d4e5fc}
 
