@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { TrackpadMessage } from "./api";
 import { haptic } from "./keyboardHaptics";
+import { ReleaseVelocity } from "./releaseVelocity";
 
 export function ScrollRail({ send, sensitivity, friction, haptics, onInteract }: {
   send: (message: TrackpadMessage) => void;
@@ -10,7 +11,8 @@ export function ScrollRail({ send, sensitivity, friction, haptics, onInteract }:
   haptics: boolean;
   onInteract: () => void;
 }) {
-  const motion = useRef({ y: 0, time: 0, velocity: 0, frame: 0, pointer: -1, remainder: 0, feedback: 0 });
+  const motion = useRef({ y: 0, time: 0, velocity: 0, frame: 0, pointer: -1, remainder: 0, feedback: 0, travelled: 0 });
+  const release = useRef(new ReleaseVelocity());
   const [phase, setPhase] = useState<"idle" | "dragging" | "coasting">("idle");
   const [contentOffset, setContentOffset] = useState(0);
   const [direction, setDirection] = useState<"up" | "down">("up");
@@ -32,7 +34,11 @@ export function ScrollRail({ send, sensitivity, friction, haptics, onInteract }:
   const finish = (cancelled: boolean) => {
     const state = motion.current;
     state.pointer = -1;
-    if (cancelled || performance.now() - state.time > 90 || Math.abs(state.velocity) < 0.03) {
+    // Coast only at the speed the finger had when it lifted: a pause before
+    // lifting means stop, not carry on as if still dragging.
+    const lifted = release.current.velocity(performance.now()).y;
+    state.velocity = Math.max(-3, Math.min(3, lifted));
+    if (cancelled || Math.abs(state.velocity) < 0.03) {
       setPhase("idle");
       return;
     }
@@ -58,7 +64,9 @@ export function ScrollRail({ send, sensitivity, friction, haptics, onInteract }:
         event.currentTarget.setPointerCapture(event.pointerId);
         const state = motion.current;
         cancelAnimationFrame(state.frame);
-        Object.assign(state, { y: event.clientY, time: performance.now(), velocity: 0, pointer: event.pointerId, remainder: 0, feedback: 0 });
+        Object.assign(state, { y: event.clientY, time: performance.now(), velocity: 0, pointer: event.pointerId, remainder: 0, feedback: 0, travelled: 0 });
+        release.current.reset();
+        release.current.add(state.time, 0, 0);
         setPhase("dragging");
         haptic(haptics);
       }}
@@ -74,6 +82,8 @@ export function ScrollRail({ send, sensitivity, friction, haptics, onInteract }:
         state.velocity = dt > 80 ? instantaneous : state.velocity * 0.25 + instantaneous * 0.75;
         state.y = event.clientY;
         state.time = now;
+        state.travelled += delta;
+        release.current.add(now, 0, state.travelled);
         emit(delta);
         state.feedback += Math.abs(delta);
         if (state.feedback > 50) { haptic(haptics, 4); state.feedback = 0; }

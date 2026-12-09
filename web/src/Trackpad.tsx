@@ -3,6 +3,7 @@ import { useOverflowFade } from "./useOverflowFade";
 import { PreviewViewport } from "./PreviewViewport";
 import { TERMINAL_FONTS } from "./trackpadSettings";
 import { memo, useState, useEffect, useCallback, useRef } from "react";
+import { ReleaseVelocity } from "./releaseVelocity";
 import {
   X,
 } from "lucide-react";
@@ -161,12 +162,12 @@ function TouchArea({
   const lastTapEndPos = useRef<{ x: number; y: number } | null>(null);
   const lastGestureAllowsDrag = useRef(false);
   const gestureMoved = useRef(false);
-  const scrollVelocity = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   // Sub-pixel scroll carried between messages: rounding each frame on its own
   // discarded slow movement entirely and made the tail of inertia stall.
   const scrollRemainder = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const scrollRelease = useRef(new ReleaseVelocity());
+  const scrollTravel = useRef({ x: 0, y: 0 });
   const inertiaFrame = useRef(0);
-  const lastScrollTime = useRef(0);
 
   // Cursor inertia refs
   const cursorVelocity = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -755,9 +756,9 @@ function TouchArea({
       const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
       twoFingerLastX.current = midX;
       twoFingerLastY.current = midY;
-      scrollVelocity.current = { x: 0, y: 0 };
       scrollRemainder.current = { x: 0, y: 0 };
-      lastScrollTime.current = performance.now();
+      scrollTravel.current = { x: 0, y: 0 };
+      scrollRelease.current.reset();
       // Do not let the remaining finger inherit stale single-finger movement
       // state when one finger is lifted at the end of a scroll.
       lastTouchRef.current = null;
@@ -846,7 +847,7 @@ function TouchArea({
         twoFingerMoved.current = Math.hypot(midX - twoFingerLastX.current, midY - twoFingerLastY.current) > 4;
         twoFingerLastX.current = midX;
         twoFingerLastY.current = midY;
-        lastScrollTime.current = now;
+        scrollRelease.current.add(now, 0, 0);
         return;
       }
       const dx = (midX - twoFingerLastX.current) * settings.scrollSensitivity;
@@ -854,20 +855,8 @@ function TouchArea({
       twoFingerLastX.current = midX;
       twoFingerLastY.current = midY;
 
-      const dt = now - lastScrollTime.current;
-      if (dt > 0) {
-        // Calculate velocity for inertia (pixels per ms)
-        const vx = dx / dt;
-        const vy = dy / dt;
-        // Simple low-pass filter to smooth velocity
-        const alpha = 0.5;
-        scrollVelocity.current = {
-          x: scrollVelocity.current.x * alpha + vx * (1 - alpha),
-          y: scrollVelocity.current.y * alpha + vy * (1 - alpha),
-        };
-        lastScrollTime.current = now;
-      }
-
+      scrollTravel.current = { x: scrollTravel.current.x + dx, y: scrollTravel.current.y + dy };
+      scrollRelease.current.add(now, scrollTravel.current.x, scrollTravel.current.y);
       if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) twoFingerMoved.current = true;
       sendScroll(-dx, -dy);
       return;
@@ -917,8 +906,8 @@ function TouchArea({
       if (e.touches.length === 0) {
         twoFingerRef.current = false;
 
-        const { x: vx, y: vy } = scrollVelocity.current;
-        const timeSinceLastScroll = performance.now() - lastScrollTime.current;
+        // Speed at the moment of lifting: a pause first means no coasting.
+        const { x: vx, y: vy } = scrollRelease.current.velocity(performance.now());
 
         if (
           !twoFingerMoved.current &&
@@ -926,10 +915,7 @@ function TouchArea({
         ) {
           send({ type: "mouseclick", btn: MouseButton.RIGHT, modifiers: activeModifiers });
           // Only trigger inertia if the user was scrolling recently and with sufficient velocity
-        } else if (
-          timeSinceLastScroll < 50 &&
-          (Math.abs(vx) > 0.1 || Math.abs(vy) > 0.1)
-        ) {
+        } else if (Math.abs(vx) > 0.1 || Math.abs(vy) > 0.1) {
           let cx = vx;
           let cy = vy;
           let lastT = performance.now();
