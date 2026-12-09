@@ -1,7 +1,7 @@
 import type { LayoutMonitor } from "./api";
 import { formatScalePercent, logicalMonitorRect } from "./utils";
 
-export function MiniLayoutPreview({ monitors, scale }: { monitors: LayoutMonitor[]; scale: number }) {
+export function MiniLayoutPreview({ monitors, scale, labels = true }: { monitors: LayoutMonitor[]; scale: number; labels?: boolean }) {
   if (monitors.length === 0) return null;
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -37,9 +37,9 @@ export function MiniLayoutPreview({ monitors, scale }: { monitors: LayoutMonitor
         // Boxes get small easily here: a 200% monitor occupies half its physical
         // size, and the whole preview is scaled down to fit.
         const scalePct = formatScalePercent(m.scale);
-        const showPosition = w >= 90;
-        const showEdid = w >= 160;
-        const showName = h >= 46;
+        const showPosition = labels && w >= 90;
+        const showEdid = labels && w >= 160;
+        const showName = labels && h >= 46;
 
         return (
           <div
@@ -63,10 +63,10 @@ export function MiniLayoutPreview({ monitors, scale }: { monitors: LayoutMonitor
               ) : (
                 <span />
               )}
-              {m.primary && <span className="shrink-0 text-blue-400">primary</span>}
+              {labels && m.primary && <span className="shrink-0 text-blue-400">primary</span>}
             </div>
 
-            <div className="absolute inset-x-1 bottom-0.5 flex items-end justify-between gap-1 leading-none text-[7pt]">
+            {labels && <div className="absolute inset-x-1 bottom-0.5 flex items-end justify-between gap-1 leading-none text-[7pt]">
               {/* Resolution is the most useful label, so it never shrinks. */}
               <span className="shrink-0 font-mono text-zinc-400">
                 {m.width}x{m.height}{scalePct ? ` @${scalePct}` : ""}
@@ -74,7 +74,7 @@ export function MiniLayoutPreview({ monitors, scale }: { monitors: LayoutMonitor
               {showEdid && (
                 <span className="truncate font-mono text-zinc-500">{m.edid}</span>
               )}
-            </div>
+            </div>}
           </div>
         );
       })}

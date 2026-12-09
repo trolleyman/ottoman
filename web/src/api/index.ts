@@ -27,6 +27,7 @@ export type { Monitor } from './models/Monitor';
 export type { MonitorCapabilities } from './models/MonitorCapabilities';
 export type { MonitorControlResponse } from './models/MonitorControlResponse';
 export type { MonitorInputRequest } from './models/MonitorInputRequest';
+export type { MonitorMode } from './models/MonitorMode';
 export type { MonitorPairRequest } from './models/MonitorPairRequest';
 export type { MonitorPowerStateRequest } from './models/MonitorPowerStateRequest';
 export type { MonitorPowerStateResponse } from './models/MonitorPowerStateResponse';

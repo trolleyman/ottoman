@@ -997,6 +997,23 @@ components:
         tv: { $ref: '#/components/schemas/TVConn' }
         # Live TV integration state (tv-backend monitors only).
         tv_state: { $ref: '#/components/schemas/MonitorTVState' }
+        modes:
+          type: array
+          description: Display modes the monitor supports (connected monitors only), for the layout editor.
+          items: { $ref: '#/components/schemas/MonitorMode' }
+
+    MonitorMode:
+      type: object
+      required: [width, height, refresh_rate]
+      properties:
+        width: { type: integer }
+        height: { type: integer }
+        refresh_rate: { type: number, format: double }
+        preferred: { type: boolean }
+        scales:
+          type: array
+          description: Logical scale factors the display server supports for this mode (empty when unknown).
+          items: { type: number, format: double }
 
     # Network-TV transport for a monitor controlled as a TV (backend "tv").
     TVConn:
@@ -1190,6 +1207,13 @@ components:
             that is active right now, keeping its id, name, emoji and aliases.
             Lets an existing layout be re-captured after adjusting the displays,
             instead of having to delete it and save a new one.
+        monitors:
+          type: array
+          description: >-
+            Replacement monitor configuration (optional; unchanged if omitted).
+            At least one monitor, each display at most once, positive
+            resolution and scale, exactly one primary.
+          items: { $ref: '#/components/schemas/LayoutMonitor' }
 
     UpdateLayoutResponse:
       type: object

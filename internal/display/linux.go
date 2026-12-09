@@ -234,6 +234,10 @@ func parseXrandrOutput(output string) ([]api.Monitor, error) {
 			continue
 		}
 
+		if currentMonitor != nil {
+			appendXrandrModes(currentMonitor, line)
+		}
+
 		// Check for mode line (resolution and refresh rate)
 		if currentActive != nil && currentActive.RefreshRate == 0 {
 			if matches := modePattern.FindStringSubmatch(line); len(matches) > 0 {
@@ -344,6 +348,35 @@ func (m *LinuxManager) buildXrandrArgs(layout api.Layout, currentMonitors []api.
 	}
 
 	return args, nil
+}
+
+var (
+	xrandrModeLine = regexp.MustCompile(`^\s+(\d+)x(\d+)i?\s+(.+)$`)
+	xrandrRate     = regexp.MustCompile(`([\d.]+)(\*)?\s*(\+)?`)
+)
+
+// appendXrandrModes records each width x height @ rate on a mode line. xrandr
+// can't scale the way Mutter does, so no scales are offered.
+func appendXrandrModes(mon *api.Monitor, line string) {
+	m := xrandrModeLine.FindStringSubmatch(line)
+	if m == nil {
+		return
+	}
+	width, _ := strconv.Atoi(m[1])
+	height, _ := strconv.Atoi(m[2])
+	var modes []api.MonitorMode
+	if mon.Modes != nil {
+		modes = *mon.Modes
+	}
+	for _, r := range xrandrRate.FindAllStringSubmatch(m[3], -1) {
+		rate, err := strconv.ParseFloat(r[1], 64)
+		if err != nil || rate <= 0 {
+			continue
+		}
+		preferred := r[3] == "+"
+		modes = append(modes, api.MonitorMode{Width: width, Height: height, RefreshRate: rate, Preferred: &preferred})
+	}
+	mon.Modes = &modes
 }
 
 func isHex(s string) bool {

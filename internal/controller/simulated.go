@@ -734,6 +734,14 @@ func (s *SimulatedController) UpdateLayout(ctx context.Context, request api.Upda
 		request.Body.Name = &trimmed
 	}
 
+	if request.Body.Monitors != nil {
+		monitors, err := display.NormalizeLayoutMonitors(*request.Body.Monitors)
+		if err != nil {
+			return api.UpdateLayout400JSONResponse{Code: http.StatusBadRequest, Error: err.Error()}, nil
+		}
+		s.layouts.SetMonitors(id, monitors)
+	}
+
 	layout, _ := s.layouts.UpdateMeta(id, request.Body.Name, request.Body.Emoji, request.Body.Aliases)
 	log.Printf("[SIM] Updated layout %q (%s)", layout.Name, layout.Id)
 
@@ -758,6 +766,7 @@ func (s *SimulatedController) GetMonitors(ctx context.Context, request api.GetMo
 			Manufacturer: m.Manufacturer,
 			Name:         m.Name,
 			Port:         m.Port,
+			Modes:        simulatedModes(m),
 		}
 		if m.Active != nil {
 			mon.Active = &api.ActiveMonitor{
@@ -817,6 +826,7 @@ func (s *SimulatedController) GetMonitors(ctx context.Context, request api.GetMo
 		Active: &api.ActiveMonitor{
 			Width: 3840, Height: 2160, RefreshRate: 120, Primary: false, Model: "OLED65C1", Scale: 2.0,
 		},
+		Modes: simulatedModes(api.Monitor{Active: &api.ActiveMonitor{Width: 3840, Height: 2160, RefreshRate: 120}}),
 	})
 
 	return api.GetMonitors200JSONResponse(apiMonitors), nil
@@ -1306,4 +1316,38 @@ func (s *SimulatedController) Start() error {
 func slugify(input string) string {
 	slug := regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(strings.ToLower(input), "-")
 	return strings.Trim(slug, "-")
+}
+
+// simulatedModes offers the monitor's own mode plus common smaller ones, with
+// Mutter-like scale choices, so the layout editor has something real to pick.
+func simulatedModes(m api.Monitor) *[]api.MonitorMode {
+	type size struct{ w, h int }
+	sizes := []size{{3840, 2160}, {2560, 1440}, {1920, 1080}, {1280, 720}}
+	native := size{1920, 1080}
+	rate := 60.0
+	if m.Active != nil && m.Active.Width > 0 {
+		native = size{m.Active.Width, m.Active.Height}
+		if m.Active.RefreshRate > 0 {
+			rate = m.Active.RefreshRate
+		}
+	}
+	var modes []api.MonitorMode
+	for _, sz := range sizes {
+		if sz.w > native.w {
+			continue
+		}
+		rates := []float64{60}
+		if sz == native && rate != 60 {
+			rates = []float64{rate, 60}
+		}
+		for _, r := range rates {
+			preferred := sz == native && r == rates[0]
+			scales := []float64{1, 1.25, 1.5, 1.75, 2}
+			if sz.w < 2560 {
+				scales = []float64{1, 1.25}
+			}
+			modes = append(modes, api.MonitorMode{Width: sz.w, Height: sz.h, RefreshRate: r, Preferred: &preferred, Scales: &scales})
+		}
+	}
+	return &modes
 }

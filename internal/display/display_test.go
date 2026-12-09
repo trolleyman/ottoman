@@ -180,3 +180,28 @@ func TestSetMonitorsPreservesMetadata(t *testing.T) {
 		t.Error("SetMonitors should report a missing layout")
 	}
 }
+
+func TestNormalizeLayoutMonitors(t *testing.T) {
+	got, err := NormalizeLayoutMonitors([]api.LayoutMonitor{
+		{Edid: "A:a:1", Width: 1920, Height: 1080, PositionX: -1920, PositionY: 360},
+		{Edid: "B:b:2", Width: 2560, Height: 1440, PositionX: 0, PositionY: 0, Primary: true, Scale: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].PositionX != 0 || got[0].PositionY != 360 || got[1].PositionX != 1920 || got[0].Scale != 1 {
+		t.Fatalf("not normalised to 0,0: %+v", got)
+	}
+	for name, bad := range map[string][]api.LayoutMonitor{
+		"empty":       nil,
+		"no primary":  {{Edid: "A:a:1", Width: 1, Height: 1}},
+		"two primary": {{Edid: "A:a:1", Width: 1, Height: 1, Primary: true}, {Edid: "B:b:2", Width: 1, Height: 1, Primary: true}},
+		"duplicate":   {{Edid: "A:a:1", Width: 1, Height: 1, Primary: true}, {Edid: "A:a:1", Width: 1, Height: 1}},
+		"bad size":    {{Edid: "A:a:1", Width: 0, Height: 1, Primary: true}},
+		"no identity": {{Width: 1, Height: 1, Primary: true}},
+	} {
+		if _, err := NormalizeLayoutMonitors(bad); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

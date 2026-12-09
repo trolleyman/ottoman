@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ActiveMonitor } from './ActiveMonitor';
 import type { MonitorCapabilities } from './MonitorCapabilities';
+import type { MonitorMode } from './MonitorMode';
 import type { MonitorTVState } from './MonitorTVState';
 import type { TVConn } from './TVConn';
 export type Monitor = {
@@ -25,5 +26,9 @@ export type Monitor = {
     visibility?: Record<string, boolean>;
     tv?: TVConn;
     tv_state?: MonitorTVState;
+    /**
+     * Display modes the monitor supports (connected monitors only), for the layout editor.
+     */
+    modes?: Array<MonitorMode>;
 };
 

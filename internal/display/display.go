@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pkg/errors"
 	"github.com/trolleyman/ottoman/internal/api"
 )
 
@@ -438,4 +439,51 @@ func splitIdentity(id string) (vendor, product, serial string) {
 		return "", "", ""
 	}
 	return parts[0], parts[1], parts[2]
+}
+
+// NormalizeLayoutMonitors validates an edited monitor configuration and
+// shifts it so the arrangement starts at 0,0, as display servers expect.
+func NormalizeLayoutMonitors(in []api.LayoutMonitor) ([]api.LayoutMonitor, error) {
+	if len(in) == 0 {
+		return nil, errors.New("a layout needs at least one monitor")
+	}
+	seen := make(map[string]bool, len(in))
+	primaries := 0
+	minX, minY := in[0].PositionX, in[0].PositionY
+	for _, m := range in {
+		key := m.Edid
+		if key == "" {
+			key = "port:" + m.Port
+		}
+		if key == "port:" {
+			return nil, errors.New("every monitor needs an EDID or a port")
+		}
+		if seen[key] {
+			return nil, errors.Errorf("monitor %q appears more than once", m.Name)
+		}
+		seen[key] = true
+		if m.Width <= 0 || m.Height <= 0 {
+			return nil, errors.Errorf("monitor %q has an invalid resolution", m.Name)
+		}
+		if m.Scale < 0 || m.RefreshRate < 0 {
+			return nil, errors.Errorf("monitor %q has an invalid scale or refresh rate", m.Name)
+		}
+		if m.Primary {
+			primaries++
+		}
+		minX, minY = min(minX, m.PositionX), min(minY, m.PositionY)
+	}
+	if primaries != 1 {
+		return nil, errors.New("exactly one monitor must be primary")
+	}
+	out := make([]api.LayoutMonitor, len(in))
+	for i, m := range in {
+		m.PositionX -= minX
+		m.PositionY -= minY
+		if m.Scale == 0 {
+			m.Scale = 1
+		}
+		out[i] = m
+	}
+	return out, nil
 }

@@ -168,6 +168,9 @@ func (m *MutterManager) ListMonitors() ([]api.Monitor, error) {
 			Name:         monitorName(mon),
 			Port:         mon.Spec.Connector,
 		}
+		if modes := mutterModes(mon); len(modes) > 0 {
+			apiMon.Modes = &modes
+		}
 
 		if lm, ok := logicalByConnector[mon.Spec.Connector]; ok {
 			cur := currentMode(mon)
@@ -194,6 +197,23 @@ func (m *MutterManager) ListMonitors() ([]api.Monitor, error) {
 
 	SortMonitors(result)
 	return result, nil
+}
+
+// mutterModes lists a monitor's modes with the scales Mutter allows for each.
+func mutterModes(mon mutterMonitor) []api.MonitorMode {
+	modes := make([]api.MonitorMode, 0, len(mon.Modes))
+	for _, mode := range mon.Modes {
+		preferred := modeIsPreferred(&mode)
+		scales := append([]float64(nil), mode.SupportedScales...)
+		modes = append(modes, api.MonitorMode{
+			Width:       int(mode.Width),
+			Height:      int(mode.Height),
+			RefreshRate: mode.RefreshRate,
+			Preferred:   &preferred,
+			Scales:      &scales,
+		})
+	}
+	return modes
 }
 
 // ApplyLayoutConfig applies a display configuration via ApplyMonitorsConfig.

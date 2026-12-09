@@ -649,6 +649,17 @@ func (a *Agent) UpdateLayout(ctx context.Context, request api.UpdateLayoutReques
 		captured = true
 	}
 
+	if request.Body.Monitors != nil {
+		if captured {
+			return api.UpdateLayout400JSONResponse{Code: 400, Error: "monitors and capture_monitors cannot be combined"}, nil
+		}
+		monitors, err := display.NormalizeLayoutMonitors(*request.Body.Monitors)
+		if err != nil {
+			return api.UpdateLayout400JSONResponse{Code: 400, Error: err.Error()}, nil
+		}
+		a.layouts.SetMonitors(id, monitors)
+	}
+
 	layout, _ := a.layouts.UpdateMeta(id, request.Body.Name, request.Body.Emoji, request.Body.Aliases)
 
 	if err := a.saveLayouts(); err != nil {
@@ -681,6 +692,7 @@ func (a *Agent) GetMonitors(ctx context.Context, request api.GetMonitorsRequestO
 			Manufacturer: m.Manufacturer,
 			Name:         m.Name,
 			Port:         m.Port,
+			Modes:        m.Modes,
 		}
 		if m.Active != nil {
 			mon.Active = &api.ActiveMonitor{

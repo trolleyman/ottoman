@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { LayoutMonitor } from './LayoutMonitor';
 export type UpdateLayoutRequest = {
     /**
      * ID of the layout to update
@@ -23,5 +24,9 @@ export type UpdateLayoutRequest = {
      * Replace the layout's monitor configuration with the display setup that is active right now, keeping its id, name, emoji and aliases. Lets an existing layout be re-captured after adjusting the displays, instead of having to delete it and save a new one.
      */
     capture_monitors?: boolean;
+    /**
+     * Replacement monitor configuration (optional; unchanged if omitted). At least one monitor, each display at most once, positive resolution and scale, exactly one primary.
+     */
+    monitors?: Array<LayoutMonitor>;
 };
 

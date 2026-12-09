@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { describeApiError } from "./errors";
-import { OttomanClient, type StatusResponse, type Layout, type Monitor, type AudioSink, type MonitorSettingsRequest } from "./api";
+import { OttomanClient, type StatusResponse, type Layout, type LayoutMonitor, type Monitor, type AudioSink, type MonitorSettingsRequest } from "./api";
 import { sortedLayouts, sortedMonitors } from "./utils";
 
 export const client = new OttomanClient({
@@ -125,6 +125,12 @@ interface OttomanStore {
       captureMonitors?: boolean;
     },
   ) => Promise<boolean>;
+  /** Save an edited layout (meta and monitors) without alerts: resolves to an
+   *  error message for the editor to show inline, or null on success. */
+  saveLayoutEdits: (
+    id: string,
+    edits: { name: string; emoji: string; aliases: string[]; monitors: LayoutMonitor[] },
+  ) => Promise<string | null>;
 
   // ── Power Actions ─────────────────────────────────────
   wake: (target?: "linux" | "windows") => Promise<void>;
@@ -459,6 +465,22 @@ export const useStore = create<OttomanStore>((set, get) => ({
       alert(body?.error || (e instanceof Error ? e.message : "Failed to update layout"));
       void get().fetchLayouts(true);
       return false;
+    }
+  },
+
+  saveLayoutEdits: async (id, edits) => {
+    try {
+      const data = await client.default.updateLayout({ id, ...edits });
+      if (!data.success) return data.message || "The layout could not be saved.";
+      if (data.layout) {
+        const saved = data.layout;
+        set((s) => ({ layouts: s.layouts.map((l) => (l.id === id ? saved : l)) }));
+      }
+      void get().fetchLayouts(true);
+      return null;
+    } catch (e) {
+      const body = (e as { body?: { error?: string } })?.body;
+      return body?.error || (e instanceof Error ? e.message : "The layout could not be saved.");
     }
   },
 

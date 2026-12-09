@@ -412,15 +412,18 @@ type Monitor struct {
 	Capabilities *MonitorCapabilities `json:"capabilities,omitempty"`
 
 	// ControlBackend ddc | i2c | tv | none
-	ControlBackend *string          `json:"control_backend,omitempty"`
-	Edid           string           `json:"edid"`
-	FriendlyName   *string          `json:"friendly_name,omitempty"`
-	Manufacturer   string           `json:"manufacturer"`
-	Name           string           `json:"name"`
-	Port           string           `json:"port"`
-	Tv             *TVConn          `json:"tv,omitempty"`
-	TvState        *MonitorTVState  `json:"tv_state,omitempty"`
-	Visibility     *map[string]bool `json:"visibility,omitempty"`
+	ControlBackend *string `json:"control_backend,omitempty"`
+	Edid           string  `json:"edid"`
+	FriendlyName   *string `json:"friendly_name,omitempty"`
+	Manufacturer   string  `json:"manufacturer"`
+
+	// Modes Display modes the monitor supports (connected monitors only), for the layout editor.
+	Modes      *[]MonitorMode   `json:"modes,omitempty"`
+	Name       string           `json:"name"`
+	Port       string           `json:"port"`
+	Tv         *TVConn          `json:"tv,omitempty"`
+	TvState    *MonitorTVState  `json:"tv_state,omitempty"`
+	Visibility *map[string]bool `json:"visibility,omitempty"`
 }
 
 // MonitorCapabilities defines model for MonitorCapabilities.
@@ -440,6 +443,17 @@ type MonitorControlResponse struct {
 type MonitorInputRequest struct {
 	Edid  string `json:"edid"`
 	Input string `json:"input"`
+}
+
+// MonitorMode defines model for MonitorMode.
+type MonitorMode struct {
+	Height      int     `json:"height"`
+	Preferred   *bool   `json:"preferred,omitempty"`
+	RefreshRate float64 `json:"refresh_rate"`
+
+	// Scales Logical scale factors the display server supports for this mode (empty when unknown).
+	Scales *[]float64 `json:"scales,omitempty"`
+	Width  int        `json:"width"`
 }
 
 // MonitorPairRequest defines model for MonitorPairRequest.
@@ -799,6 +813,9 @@ type UpdateLayoutRequest struct {
 
 	// Id ID of the layout to update
 	Id string `json:"id"`
+
+	// Monitors Replacement monitor configuration (optional; unchanged if omitted). At least one monitor, each display at most once, positive resolution and scale, exactly one primary.
+	Monitors *[]LayoutMonitor `json:"monitors,omitempty"`
 
 	// Name New display name (optional; unchanged if omitted)
 	Name *string `json:"name,omitempty"`

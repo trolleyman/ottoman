@@ -141,8 +141,8 @@ up until the affected component restarts.
 | `/api/layouts/switch` | `POST` | Switch to specified layout (controller: queued when the agent is down, `queued: true`) |
 | `/api/layouts/save-current` | `POST` | Save the current layout as a new layout |
 | `/api/layouts/remove` | `POST` | Remove the specified layout |
-| `/api/layouts/update` | `POST` | Update a layout's name, emoji, and aliases |
-| `/api/monitors` | `GET` | Get all monitors (control backend, capabilities, brightness, visibility, live TV state) |
+| `/api/layouts/update` | `POST` | Update a layout's name, emoji, aliases, and monitors (or re-capture them) |
+| `/api/monitors` | `GET` | Get all monitors (control backend, capabilities, brightness, visibility, live TV state, supported modes) |
 | `/api/monitors/brightness` | `POST` | Set a monitor's brightness (DDC or TV backend) |
 | `/api/monitors/power` | `POST` | Turn a monitor on/off (DDC standby, or TV WoL/SSAP) |
 | `/api/monitors/volume` | `POST` | Set a monitor's volume/mute (TV backend) |
