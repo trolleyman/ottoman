@@ -1,7 +1,7 @@
 import type { TrackpadMessage, TrackpadMessageTextContext, TrackpadMessageTextEdit } from "./api";
 
 export type TextContext = TrackpadMessageTextContext;
-interface Pending { message: TrackpadMessageTextEdit; before: TextContext; after: TextContext }
+interface Pending { message: TrackpadMessageTextEdit; before: TextContext; after: TextContext; retries?: number }
 
 // A browser may append a selected inline suggestion to the typed prefix. Only
 // that exact suffix is safe to replace/rebase; arbitrary desktop changes are not.
@@ -50,6 +50,23 @@ export class RemoteText {
         this.send(first.message);
         return;
       }
+      // The agent bumps the revision on any change it observes, including a
+      // caret or selection update the app publishes a moment after the last
+      // acknowledgment. If the text this edit was computed against is exactly
+      // what the desktop holds now, its offsets are still valid: resend it at
+      // the new revision instead of dropping it, which snapped the phone field
+      // back (typed characters vanished, selection handles jumped).
+      if (next.rejected && !completed && next.revision !== first.message.baseRevision &&
+        (first.retries ?? 0) < 3 && next.fieldId === first.before.fieldId &&
+        next.windowStart === first.before.windowStart && next.value === first.before.value &&
+        next.available && next.editable && !next.protected && !next.password && !next.terminal) {
+        first.retries = (first.retries ?? 0) + 1;
+        this.context = next;
+        first.message.baseRevision = next.revision;
+        first.message.requestId = ++this.nextId;
+        this.send(first.message);
+        return;
+      }
       this.pending.shift();
       if ((!completed && (next.rejected || next.value !== first.after.value)) ||
         next.fieldId !== this.context?.fieldId || next.windowStart !== this.context.windowStart ||
@@ -87,6 +104,14 @@ export class RemoteText {
       type: "textedit", fieldId: view.fieldId, baseRevision: this.context!.revision,
       start, end, text, requestId: ++this.nextId, selectionOnly,
     };
+    // Dragging a selection handle reports every intermediate range. Only the
+    // latest matters: replace a queued (not yet sent) selection-only update
+    // rather than making the desktop replay each one a round trip at a time.
+    const last = this.pending.at(-1);
+    if (selectionOnly && this.pending.length > 1 && last?.message.selectionOnly) {
+      this.pending[this.pending.length - 1] = { message, before: last.before, after: this.view };
+      return true;
+    }
     this.pending.push({ message, before: view, after: this.view });
     if (this.pending.length === 1) this.send(message);
     return true;

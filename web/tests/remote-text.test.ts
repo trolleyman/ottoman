@@ -171,3 +171,40 @@ test("native mirroring status distinguishes a real context from fallback typing"
  expect(textMirroringStatus(true, {...context, protected:true, available:false, value:"sensitive"})).toBe("Desktop text: access unavailable or screen locked");
  expect(textMirroringStatus(true, {...context, protected:true, password:true})).toBe("Desktop text: password field (contents hidden)");
 });
+
+describe("edit acknowledgment races", () => {
+ test("resends an edit rejected only because a caret update bumped the revision", () => {
+  const {model,sent}=setup();
+  model.replace(2,2,"x");model.replace(3,3,"y");
+  model.receive({...context,value:"a😀xb",selectionStart:3,selectionEnd:3,revision:2,requestId:1});
+  expect(sent[1]).toMatchObject({baseRevision:2,text:"y"});
+  // The app published its caret late: revision 3, same text. "y" was rejected.
+  const second=sent[1]; if(second.type!=="textedit") throw Error("Expected text edit");
+  model.receive({...context,value:"a😀xb",selectionStart:3,selectionEnd:3,revision:3,requestId:second.requestId,rejected:true});
+  expect(sent.length).toBe(3);
+  expect(sent[2]).toMatchObject({type:"textedit",baseRevision:3,start:3,end:3,text:"y"});
+  expect(model.view?.value).toBe("a😀xyb");
+  const third=sent[2]; if(third.type!=="textedit") throw Error("Expected text edit");
+  model.receive({...context,value:"a😀xyb",selectionStart:4,selectionEnd:4,revision:4,requestId:third.requestId});
+  expect(model.view?.value).toBe("a😀xyb");
+ });
+ test("still gives up when the desktop text really changed", () => {
+  const {model,sent}=setup();
+  model.replace(2,2,"x");
+  const first=sent[0]; if(first.type!=="textedit") throw Error("Expected text edit");
+  model.receive({...context,value:"zzz",selectionStart:0,selectionEnd:0,revision:5,requestId:first.requestId,rejected:true});
+  expect(sent.length).toBe(1);
+  expect(model.view?.value).toBe("zzz");
+ });
+ test("a dragged selection handle sends only the latest range", () => {
+  const {model,sent}=setup();
+  model.replace(0,1,"",true);
+  for (let end=2; end<=3; end++) model.replace(0,end,"",true);
+  expect(sent.length).toBe(1);
+  expect(model.view).toMatchObject({selectionStart:0,selectionEnd:3});
+  model.receive({...context,selectionStart:0,selectionEnd:1,revision:2,requestId:1});
+  expect(sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({selectionOnly:true,start:0,end:3,baseRevision:2});
+  expect(model.view).toMatchObject({selectionStart:0,selectionEnd:3});
+ });
+});
