@@ -633,6 +633,13 @@ func resolveMonitor(lm api.LayoutMonitor, byEDID, byConnector map[string]*mutter
 		if mon, ok := byEDID[lm.Edid]; ok {
 			return mon
 		}
+		ids := make([]string, 0, len(byEDID))
+		for id := range byEDID {
+			ids = append(ids, id)
+		}
+		if i, ok := matchIdentity(lm.Edid, ids); ok {
+			return byEDID[ids[i]]
+		}
 	}
 	if lm.Port != "" {
 		if mon, ok := byConnector[lm.Port]; ok {

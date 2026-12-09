@@ -172,7 +172,16 @@ user's last-used layout there. The dedicated `ottoman-input` group grants only
 `/dev/uinput` access to the user and `gdm`; reboot once after setup for GDM to
 acquire its group membership. Future `DeployAgent`/`DeployAll` runs verify the
 greeter binary copy, and its inode watcher re-execs updated copies without
-restarting GDM. GNOME's lock screen uses the normal session agent. It
+restarting GDM. GNOME's lock screen uses the normal session agent. The login screen runs on X11 (xrandr, NVIDIA
+connector names like `HDMI-0`) while layouts are captured under Wayland/Mutter
+(`HDMI-1`), so the xrandr backend reads each output's EDID (`xrandr --props`)
+and resolves layout monitors by display identity, never by port alone. On
+startup the greeter adopts the session's arrangement (resolution, refresh,
+position, primary) for the displays that are already lit - only a saved layout
+whose monitor set equals the lit set qualifies, so it never turns a display on
+or off. Accessible-text discovery (`internal/textcontext`) prunes inactive
+top-level windows: gnome-shell is the compositor, and walking its ~2000 nodes
+every second hitched the cursor. It
 reads a gdm-readable copy of config + layouts under `/var/lib/ottoman/greeter`
 (owned `<user>:gdm`, setgid, group-readable) that the user's agent keeps in sync
 - `config.toml` included, on every layout change and at agent startup, so a

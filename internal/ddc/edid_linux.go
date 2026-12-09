@@ -252,3 +252,25 @@ func indexByte(b []byte, c byte) int {
 	}
 	return -1
 }
+
+// EDIDIdentity renders an EDID base block as the "vendor:product:serial"
+// identifier GNOME/Mutter assigns the same display, so a monitor read from
+// another source (xrandr's EDID property on an X11 login screen) matches
+// layouts captured under Wayland regardless of connector naming. Like Mutter,
+// a missing name descriptor falls back to the product code and a missing text
+// serial to the binary serial number, both in hex.
+func EDIDIdentity(raw []byte) (string, bool) {
+	d, ok := parseEDID(raw)
+	if !ok {
+		return "", false
+	}
+	product := d.Model
+	if product == "" {
+		product = fmt.Sprintf("0x%04x", uint16(raw[10])|uint16(raw[11])<<8)
+	}
+	serial := d.Serial
+	if serial == "" {
+		serial = "0x00000000"
+	}
+	return d.Mfg + ":" + product + ":" + serial, true
+}

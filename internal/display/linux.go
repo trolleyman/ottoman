@@ -4,6 +4,7 @@ package display
 
 import (
 	"bufio"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/trolleyman/ottoman/internal/api"
 	"github.com/trolleyman/ottoman/internal/common"
+	"github.com/trolleyman/ottoman/internal/ddc"
 )
 
 // monitorCache stores cached xrandr output
@@ -93,7 +95,13 @@ func (m *LinuxManager) ListMonitors() ([]api.Monitor, error) {
 }
 
 func runXrandrQuery() (string, error) {
-	stdout, stderr, err := common.RunCmdAllOutput("xrandr", "--query")
+	return runXrandr("--query")
+}
+
+// runXrandr runs one xrandr query. ListMonitors uses --props, which prints the
+// same report plus each output's properties - its EDID among them.
+func runXrandr(arg string) (string, error) {
+	stdout, stderr, err := common.RunCmdAllOutput("xrandr", arg)
 	if err != nil {
 		combinedOutput := strings.TrimSpace(fmt.Sprintf("%s\n%s", stdout, stderr))
 		if combinedOutput != "" {
@@ -106,7 +114,11 @@ func runXrandrQuery() (string, error) {
 
 // queryXrandr runs xrandr and parses the output
 func (m *LinuxManager) queryXrandr() ([]api.Monitor, error) {
-	output, err := runXrandrQuery()
+	// --props for the EDIDs: connector names differ between the NVIDIA X
+	// driver (the GDM login screen) and the kernel/Mutter (the Wayland
+	// session), so a layout captured in the session can only be found here
+	// by display identity, never by port.
+	output, err := runXrandr("--props")
 	if err != nil {
 		return nil, err
 	}
@@ -140,9 +152,37 @@ func parseXrandrOutput(output string) ([]api.Monitor, error) {
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	var currentMonitor *api.Monitor
 	var currentActive *api.ActiveMonitor
+	var edidHex strings.Builder
+	inEDID := false
+	finishEDID := func() {
+		if !inEDID {
+			return
+		}
+		inEDID = false
+		if currentMonitor == nil {
+			return
+		}
+		applyXrandrEDID(currentMonitor, edidHex.String())
+	}
 
 	for scanner.Scan() {
 		line := scanner.Text()
+
+		// --props: "\tEDID:" followed by "\t\t<hex>" lines.
+		if inEDID {
+			if hex := strings.TrimSpace(line); strings.HasPrefix(line, "\t\t") && isHex(hex) {
+				edidHex.WriteString(hex)
+				continue
+			}
+			finishEDID()
+		}
+		if strings.HasPrefix(line, "\t") {
+			if strings.TrimSpace(line) == "EDID:" {
+				inEDID = true
+				edidHex.Reset()
+			}
+			continue // other output properties
+		}
 
 		// Check for output line
 		if matches := outputPattern.FindStringSubmatch(line); len(matches) > 0 {
@@ -214,6 +254,7 @@ func parseXrandrOutput(output string) ([]api.Monitor, error) {
 		}
 	}
 
+	finishEDID()
 	// Don't forget the last monitor
 	if currentMonitor != nil {
 		if currentActive != nil {
@@ -257,18 +298,14 @@ func (m *LinuxManager) buildXrandrArgs(layout api.Layout, currentMonitors []api.
 	if len(layout.Monitors) == 0 {
 		return nil, errors.New("layout must enable at least one connected monitor")
 	}
-	connected := make(map[string]bool, len(currentMonitors))
-	for _, mon := range currentMonitors {
-		connected[mon.Port] = true
-	}
 	var args []string
 	configured := make(map[string]bool)
 
 	for _, mon := range layout.Monitors {
-		// Use Port for xrandr output name
-		outputName := mon.Port
-		if outputName == "" || !connected[outputName] {
-			return nil, errors.Errorf("layout monitor %q (port=%q) is not connected; recapture the layout for this session", mon.Name, outputName)
+		target, ok := resolveXrandrOutput(mon, currentMonitors)
+		outputName := target.Port
+		if !ok || outputName == "" {
+			return nil, errors.Errorf("layout monitor %q (port=%q) is not connected; recapture the layout for this session", mon.Name, mon.Port)
 		}
 		if configured[outputName] {
 			return nil, errors.Errorf("layout contains output %q more than once", outputName)
@@ -307,6 +344,62 @@ func (m *LinuxManager) buildXrandrArgs(layout api.Layout, currentMonitors []api.
 	}
 
 	return args, nil
+}
+
+func isHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// applyXrandrEDID identifies an output from its EDID property, in the same
+// "vendor:product:serial" form the Mutter backend uses.
+func applyXrandrEDID(mon *api.Monitor, hexEDID string) {
+	raw, err := hex.DecodeString(hexEDID)
+	if err != nil {
+		return
+	}
+	id, ok := ddc.EDIDIdentity(raw)
+	if !ok {
+		return
+	}
+	mon.Edid = id
+	vendor, product, _ := strings.Cut(id, ":")
+	mon.Manufacturer = vendor
+	if product, _, _ = strings.Cut(product, ":"); product != "" {
+		mon.Name = product
+		if mon.Active != nil {
+			mon.Active.Model = product
+		}
+	}
+}
+
+// resolveXrandrOutput finds the connected output showing a layout monitor:
+// by display identity when the layout and the outputs carry one, and by port
+// only when they can't be compared that way. Port alone is not trusted across
+// sessions - the same name can be a different physical display.
+func resolveXrandrOutput(lm api.LayoutMonitor, current []api.Monitor) (api.Monitor, bool) {
+	if lm.Edid != "" {
+		ids := make([]string, len(current))
+		for i, mon := range current {
+			ids[i] = mon.Edid
+		}
+		if i, ok := matchIdentity(lm.Edid, ids); ok {
+			return current[i], true
+		}
+	}
+	for _, mon := range current {
+		if lm.Port != "" && mon.Port == lm.Port && (lm.Edid == "" || mon.Edid == "") {
+			return mon, true
+		}
+	}
+	return api.Monitor{}, false
 }
 
 // GetAvailableModes returns available modes for a monitor

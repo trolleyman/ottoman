@@ -1087,6 +1087,14 @@ func (a *Agent) Start() error {
 
 	// Preserve both the live layout and the display server's saved boot layout.
 	// A saved choice or an unreachable TV is not permission to change either.
+	// The login screen may only adopt the desktop's resolution and arrangement
+	// for the displays that are already lit (see matchSessionArrangement).
+	if a.greeter {
+		go func() {
+			time.Sleep(greeterSettle)
+			a.matchSessionArrangement()
+		}()
+	}
 
 	<-stop
 	log.Println("Shutting down agent...")
@@ -1095,6 +1103,67 @@ func (a *Agent) Start() error {
 	defer cancel()
 
 	return a.server.Shutdown(ctx)
+}
+
+// greeterSettle lets GDM finish its own display setup before the login screen
+// is matched to the session's arrangement.
+const greeterSettle = 2 * time.Second
+
+// matchSessionArrangement gives the login screen the resolution, refresh rate,
+// position and primary the user's session uses, for exactly the displays that
+// are already lit. GDM's display server has its own (default) configuration,
+// so without this the login screen came up at a different resolution from
+// the desktop. It never changes WHICH displays are on: only a saved layout
+// whose monitor set equals the lit set qualifies, so it can't move the login
+// screen onto a TV that's off or away from the screen in front of the user.
+func (a *Agent) matchSessionArrangement() {
+	monitors, err := a.displayMgr.ListMonitors()
+	if err != nil {
+		log.Printf("Greeter: cannot read displays to match the session: %v", err)
+		return
+	}
+	var lit []string
+	for _, m := range monitors {
+		if m.Active != nil {
+			lit = append(lit, m.Edid)
+		}
+	}
+	id, ok := a.layouts.MatchBySet(lit)
+	if !ok {
+		log.Printf("Greeter: no saved layout uses exactly the lit displays %v; leaving the login screen as-is", lit)
+		return
+	}
+	// Two layouts can share a monitor set; prefer the one last used.
+	if last := store.LoadCurrentLayout(); last != "" && last != id {
+		if l, ok := a.layouts.Get(last); ok && sameMonitorSet(l, lit) {
+			id = last
+		}
+	}
+	if current, ok := a.layouts.GetClosest(monitors, id); ok && current == id {
+		return
+	}
+	layout, _ := a.layouts.Get(id)
+	if err := a.displayMgr.ApplyLayoutConfig(layout); err != nil {
+		log.Printf("Greeter: failed to match the session's %q arrangement: %v", layout.Name, err)
+		return
+	}
+	log.Printf("Greeter: matched the session's %q arrangement", layout.Name)
+}
+
+func sameMonitorSet(layout api.Layout, edids []string) bool {
+	if len(layout.Monitors) != len(edids) {
+		return false
+	}
+	want := make(map[string]bool, len(edids))
+	for _, e := range edids {
+		want[e] = true
+	}
+	for _, lm := range layout.Monitors {
+		if !want[lm.Edid] {
+			return false
+		}
+	}
+	return true
 }
 
 // CheckStatus checks if an agent is reachable

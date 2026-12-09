@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/trolleyman/ottoman/internal/api"
 )
@@ -396,4 +397,45 @@ func (s *Layouts) RemoveAlias(id, alias string) bool {
 // This is implemented in platform-specific files (windows.go, linux.go)
 func NewManager(store *Layouts) (Manager, error) {
 	return newPlatformManager(store)
+}
+
+// matchIdentity finds the display identity in candidates that names the same
+// physical display as want ("vendor:product:serial"). An exact match wins.
+// Failing that, a display that agrees on vendor and serial and whose product
+// name extends the other's (an LG TV reports "LG TV SSCR" in standby and
+// "LG TV SSCR2" once on) matches - but only when exactly one candidate does,
+// so a loose rule can never pick between two similar monitors.
+func matchIdentity(want string, candidates []string) (int, bool) {
+	if want == "" {
+		return 0, false
+	}
+	for i, c := range candidates {
+		if c == want {
+			return i, true
+		}
+	}
+	wv, wp, ws := splitIdentity(want)
+	found := -1
+	for i, c := range candidates {
+		cv, cp, cs := splitIdentity(c)
+		if cv == "" || cv != wv || cs != ws || cp == "" || wp == "" {
+			continue
+		}
+		if !strings.HasPrefix(cp, wp) && !strings.HasPrefix(wp, cp) {
+			continue
+		}
+		if found >= 0 {
+			return 0, false
+		}
+		found = i
+	}
+	return found, found >= 0
+}
+
+func splitIdentity(id string) (vendor, product, serial string) {
+	parts := strings.SplitN(id, ":", 3)
+	if len(parts) != 3 {
+		return "", "", ""
+	}
+	return parts[0], parts[1], parts[2]
 }
