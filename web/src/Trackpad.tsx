@@ -2,7 +2,7 @@ import { usePhoneTextLayout } from "./usePhoneTextLayout";
 import { useOverflowFade } from "./useOverflowFade";
 import { PreviewViewport } from "./PreviewViewport";
 import { TERMINAL_FONTS } from "./trackpadSettings";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { memo, useState, useEffect, useCallback, useRef } from "react";
 import {
   X,
 } from "lucide-react";
@@ -1422,7 +1422,9 @@ function TouchArea({
   );
 }
 
-export function Trackpad({ textContext, connected, connecting, send, settings, inputEnabled, onVolumeStep }: {
+// Memoised: the remote page re-renders for sidebar data, and none of that
+// should cost the trackpad and keyboard a render while a finger is moving.
+export const Trackpad = memo(function Trackpad({ textContext, connected, connecting, send, settings, inputEnabled, onVolumeStep }: {
   textContext: TrackpadMessageTextContext | null; connected: boolean; connecting: boolean;
   cursorPos: { x: number; y: number } | null; cursorSupported: boolean;
   send: (msg: TrackpadMessage) => void; settings: TrackpadSettings; inputEnabled: boolean;
@@ -1439,4 +1441,4 @@ export function Trackpad({ textContext, connected, connecting, send, settings, i
     send(message);
   }, [send, settings.volumeKeysControlOutput, onVolumeStep, connected]);
   return <section className="flex min-h-0 min-w-0 flex-1 flex-col"><TouchArea key={connected ? "connected" : "disconnected"} docked textContext={textContext} connected={connected} inputEnabled={inputEnabled} connecting={connecting} send={sendInput} settings={settings} /></section>;
-}
+});

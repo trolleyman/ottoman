@@ -150,7 +150,36 @@ interface OttomanStore {
   _prevAgentOnline: boolean | null;
 }
 
-export const useStore = create<OttomanStore>((set, get) => ({
+/** Equal plain data (arrays and plain objects); everything else by identity,
+ *  so promises, functions and class instances are never conflated. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  const plain = (v: unknown) => Array.isArray(v) || (v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype);
+  if (!plain(a) || !plain(b)) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+type Partialish = Partial<OttomanStore> | ((s: OttomanStore) => Partial<OttomanStore>);
+
+export const useStore = create<OttomanStore>((rawSet, get) => {
+  // Polling re-fetches the same data every few seconds. Drop fields whose value
+  // didn't change (keeping the old references) so an unchanged poll notifies
+  // nobody, instead of re-rendering the whole remote - trackpad and keyboard
+  // included - several times per cycle while a finger is on the screen.
+  const set = (partial: Partialish) => {
+    const current = get();
+    const next = typeof partial === "function" ? partial(current) : partial;
+    const changed: Partial<OttomanStore> = {};
+    let any = false;
+    for (const key of Object.keys(next) as (keyof OttomanStore)[]) {
+      if (!sameData(current[key], next[key])) {
+        (changed as Record<string, unknown>)[key] = next[key];
+        any = true;
+      }
+    }
+    if (any) rawSet(changed);
+  };
+  return {
   // ── Auth ──────────────────────────────────────────────
   authed: null,
 
@@ -332,7 +361,9 @@ export const useStore = create<OttomanStore>((set, get) => ({
   },
 
   refreshAll: async (silent: boolean) => {
-    set((s) => ({ refreshKey: s.refreshKey + 1 }));
+    // An explicit refresh also retries the trackpad socket; background polls
+    // must not, or every poll would churn the connection state.
+    if (!silent) set((s) => ({ refreshKey: s.refreshKey + 1 }));
     await Promise.allSettled([
       get().fetchAgentStatus(silent),
       get().fetchLayouts(silent),
@@ -636,7 +667,8 @@ export const useStore = create<OttomanStore>((set, get) => ({
       alert(e instanceof Error ? e.message : "Failed to start pairing");
     }
   },
-}));
+  };
+});
 
 // patchTVState optimistically merges fields into one monitor's tv_state, so
 // sliders track the pointer without waiting for the next poll.

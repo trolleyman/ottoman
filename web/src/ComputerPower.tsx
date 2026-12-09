@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Power, RotateCcw, X } from "lucide-react";
 import { useStore } from "./store";
+import { PowerToggle } from "./PowerToggle";
+import { useShallow } from "zustand/react/shallow";
 
 export function ComputerPower() {
-  const { agentStatus: status, agentInfo, wake, shutdown, reboot } = useStore();
+  const { agentStatus: status, agentInfo, wake, shutdown, reboot } = useStore(useShallow((s) => ({
+    agentStatus: s.agentStatus, agentInfo: s.agentInfo, wake: s.wake, shutdown: s.shutdown, reboot: s.reboot,
+  })));
   const [open, setOpen] = useState(false);
   const bootTarget = agentInfo?.os === "windows" ? "linux" : "windows";
   const bootLabel = bootTarget === "linux" ? "Linux" : "Windows";
   const [busy, setBusy] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLSpanElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const online = status === "online";
   const offline = status === "offline";
@@ -17,7 +21,7 @@ export function ComputerPower() {
   useEffect(() => {
     if (!open) return;
     popup.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const button = trigger.current;
+    const button = trigger.current?.querySelector("button");
     return () => button?.focus();
   }, [open]);
   const currentOS = agentInfo?.os === "windows" ? "windows" : "linux";
@@ -32,7 +36,18 @@ export function ComputerPower() {
     } finally { setBusy(false); }
   };
   return <>
-    <button ref={trigger} className="remote-pc-power" aria-label="Computer power" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Power /></button>
+    {/* Same switch as the TV. On wakes the PC; off opens the choices
+        (shut down or restart) rather than acting on a single tap. Amber while
+        the PC is booting or shutting down. */}
+    <span ref={trigger} className="remote-pc-power" aria-haspopup="dialog" aria-expanded={open}>
+      <PowerToggle
+        label={status === "waking" ? "Computer turning on" : status === "shutting_down" ? "Computer shutting down" : "Computer power"}
+        on={online || status === "waking"}
+        loading={pending}
+        disabled={!online && !offline}
+        onChange={next => { if (next) void run("wake"); else setOpen(true); }}
+      />
+    </span>
     {open && createPortal(<div className="computer-power-overlay" onClick={event => { if (event.target === event.currentTarget && !busy) setOpen(false); }}>
       <div ref={popup} className="computer-power-dialog" role="dialog" aria-modal="true" aria-labelledby="computer-power-title" onKeyDown={event => {
         event.stopPropagation();

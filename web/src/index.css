@@ -243,8 +243,7 @@ html{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.native-drag-caret{pos
 @media(prefers-reduced-motion:reduce){.remote-menu,.remote-menu-scrim,.remote-menu-icon i,.pc-remote{transition:none}}
 
 .remote-menu h2>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.remote-pc-power{flex-shrink:0;width:32px;height:32px;display:grid;place-items:center;color:#a1a1aa;border-radius:7px}
-.remote-pc-power:hover{background:#303039;color:#e4e4e7}
+.remote-pc-power{flex-shrink:0;height:32px;display:flex;align-items:center}
 .computer-power-overlay{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;background:#0009}
 .computer-power-dialog{width:min(340px,100%);padding:18px;border:1px solid #41414d;border-radius:16px;background:#18181d;box-shadow:0 20px 70px #0008;color:#e4e4e7}
 .computer-power-dialog header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}

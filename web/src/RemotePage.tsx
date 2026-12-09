@@ -15,6 +15,7 @@ import { ClientStatus } from "./ClientStatus";
 import { useMonitorPower } from "./useMonitorPower";
 import { PowerToggle } from "./PowerToggle";
 import { useStore } from "./store";
+import { useShallow } from "zustand/react/shallow";
 import { loadSettings, savePreference } from "./preferences";
 import { useCoalescedSlider } from "./useCoalescedSlider";
 import type { TrackpadMessage, TrackpadMessageTextContext } from "./api";
@@ -39,7 +40,14 @@ export function RemotePage(props: {
   textContext: TrackpadMessageTextContext | null; connected: boolean; connecting: boolean; cursorPos: { x: number; y: number } | null;
   cursorSupported: boolean; send: (message: TrackpadMessage) => void;
 }) {
-  const store = useStore();
+  // Narrow subscription: re-render only when something shown here changes.
+  const store = useStore(useShallow((s) => ({
+    agentInfo: s.agentInfo, agentStatus: s.agentStatus, monitors: s.monitors, audioSinks: s.audioSinks,
+    layouts: s.layouts, currentLayout: s.currentLayout, layoutsLoading: s.layoutsLoading, switching: s.switching,
+    layoutNotice: s.layoutNotice, monitorsError: s.monitorsError, audioError: s.audioError,
+    switchLayout: s.switchLayout, setSinkDefault: s.setSinkDefault, setSinkVolume: s.setSinkVolume,
+    setMonitorVolume: s.setMonitorVolume, setMonitorBrightness: s.setMonitorBrightness, logout: s.logout,
+  })));
   const [settings, setSettings] = useState(loadSettings);
   const changeSettings = useCallback((patch: Partial<TrackpadSettings>) => setSettings(current => ({ ...current, ...patch })), []);
   useEffect(() => savePreference("ottoman-trackpad-settings", settings), [settings]);
