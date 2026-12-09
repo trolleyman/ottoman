@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ottoman-simulated",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/ottoman", "--config", "magefiles/dev_controller.toml", "controller", "simulate", "--agent-config", "magefiles/dev_agent.toml"],
+      "port": 17293
+    }
+  ]
+}
