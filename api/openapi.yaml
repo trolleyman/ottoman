@@ -1500,6 +1500,12 @@ components:
           description: Optional password character count obtained without reading text. Omitted when unavailable; clients show a fixed mask.
         requestId: {type: integer}
         rejected: {type: boolean}
+        stale:
+          type: boolean
+          description: With rejected, the edit was not applied only because its base revision was out of date; it is safe to resend against this snapshot.
+        applied:
+          type: boolean
+          description: With rejected, the edit was written but the field had not shown it before the acknowledgment deadline; the desktop is expected to catch up.
     TerminalColor:
       type: object
       required: [start, end, color]

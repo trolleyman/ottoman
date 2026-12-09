@@ -85,7 +85,7 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 	var lastAttempt time.Time
 	sendFailed := false
 	nativeFailed := false
-	publish := func(next Snapshot, force bool, request *int, rejected bool) {
+	publish := func(next Snapshot, force bool, request *int, rejected bool, flags ...func(*api.TrackpadMessageTextContext)) {
 		// Preserve only an explicit password marker and safe count metadata.
 		// Locked/inaccessible sessions must not be presented as password fields.
 		if next.Protected || next.Password {
@@ -127,6 +127,9 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 			v := api.TrackpadMessageTextContext{Type: api.Textcontext, FieldId: field, Revision: revision, Value: next.Value, SelectionStart: next.Start, SelectionEnd: next.End, WindowStart: next.WindowStart, Editable: next.Editable, Multiline: next.Multiline, Available: next.Available, Protected: next.Protected, Password: next.Password, MaskedLength: next.MaskedLength, Terminal: next.Terminal, TerminalColors: next.TerminalColors, RequestId: request}
 			if rejected {
 				v.Rejected = &rejected
+			}
+			for _, f := range flags {
+				f(&v)
 			}
 			if send(v) != nil {
 				sendFailed = true
@@ -196,7 +199,13 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 			if c.edit != nil {
 				e := c.edit
 				publish(read(), false, nil, false)
-				rejected := !enabled || backend == nil || !previous.Available || !previous.Editable || e.FieldId != field || e.BaseRevision != revision || e.Start < previous.WindowStart || e.End < e.Start || e.End > previous.WindowStart+utf8.RuneCountInString(previous.Value) || utf8.RuneCountInString(e.Text) > 4096
+				invalid := !enabled || backend == nil || !previous.Available || !previous.Editable || e.FieldId != field || e.Start < previous.WindowStart || e.End < e.Start || e.End > previous.WindowStart+utf8.RuneCountInString(previous.Value) || utf8.RuneCountInString(e.Text) > 4096
+				// Out of date only: the field moved on (often just a late
+				// caret update) since the phone computed this edit. Say so,
+				// so the phone can resend instead of discarding typed text.
+				stale := !invalid && e.BaseRevision != revision
+				rejected := invalid || stale
+				applied := false
 				var result Snapshot
 				if !rejected {
 					before := previous
@@ -207,13 +216,23 @@ func (s *Session) run(ctx context.Context, factory func(context.Context) (Backen
 					rejected = err != nil
 					if !rejected {
 						result, rejected = settleEdit(ctx, before, edit, window, read)
+						// Written but not yet visible: the phone keeps its
+						// text and waits for the field to catch up.
+						applied = rejected && result.Identity == before.Identity
 					} else {
 						result = read()
 					}
 				} else {
 					result = read()
 				}
-				publish(result, true, &e.RequestId, rejected)
+				publish(result, true, &e.RequestId, rejected, func(v *api.TrackpadMessageTextContext) {
+					if stale {
+						v.Stale = &stale
+					}
+					if applied {
+						v.Applied = &applied
+					}
+				})
 			}
 		}
 		if sendFailed {

@@ -43,6 +43,10 @@ func TestSessionGuardedEdits(t *testing.T) {
 	if stale.Rejected == nil || !*stale.Rejected || stale.Value != "a👍b" {
 		t.Fatal("stale edit was not rejected")
 	}
+	// Out of date only: flagged stale (safe to resend), never as applied.
+	if stale.Stale == nil || !*stale.Stale || stale.Applied != nil {
+		t.Fatalf("out-of-date edit not flagged stale: %#v", stale)
+	}
 	backend.Set(Snapshot{Identity: "two", Value: "different", Available: true, Editable: true})
 	s.Edit(ctx, api.TrackpadMessageTextEdit{FieldId: accepted.FieldId, BaseRevision: accepted.Revision, Start: 0, End: 0, Text: "wrong", RequestId: 3})
 	focused := receive(t, out, func(v api.TrackpadMessageTextContext) bool { return v.RequestId != nil && *v.RequestId == 3 })
@@ -292,5 +296,26 @@ func TestEditSettlementAcceptsSelectedInlineCompletion(t *testing.T) {
 		if inlineCompletion(want, invalid) {
 			t.Fatal("accepted a change beyond a selected suffix")
 		}
+	}
+}
+
+// A write the field never shows within the deadline was still made: flag it
+// applied so the phone waits for it instead of resending (duplicating it).
+type invisibleWriteBackend struct{ Simulated }
+
+func (b *invisibleWriteBackend) Replace(context.Context, Snapshot, Edit) error { return nil }
+
+func TestUnconfirmedWriteIsFlaggedApplied(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	backend := &invisibleWriteBackend{Simulated{Current: Snapshot{Identity: "one", Value: "ab", Start: 2, End: 2, Available: true, Editable: true}}}
+	out := make(chan api.TrackpadMessageTextContext, 32)
+	s := New(ctx, func(context.Context) (Backend, error) { return backend, nil }, func(v api.TrackpadMessageTextContext) error { out <- v; return nil })
+	s.Watch(ctx, api.TrackpadMessageTextWatch{Enabled: true})
+	first := receive(t, out, func(v api.TrackpadMessageTextContext) bool { return v.Available })
+	s.Edit(ctx, api.TrackpadMessageTextEdit{FieldId: first.FieldId, BaseRevision: first.Revision, Start: 2, End: 2, Text: "c", RequestId: 1})
+	ack := receive(t, out, func(v api.TrackpadMessageTextContext) bool { return v.RequestId != nil })
+	if ack.Rejected == nil || !*ack.Rejected || ack.Applied == nil || !*ack.Applied || ack.Stale != nil {
+		t.Fatalf("unconfirmed write not flagged applied: %#v", ack)
 	}
 }

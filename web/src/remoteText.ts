@@ -25,72 +25,181 @@ function replaceCompletion(pending: Pending, next: TextContext): boolean {
   return true;
 }
 
-// Only one revision-dependent edit may be in flight. Subsequent phone edits
-// remain ordered. Same-field notifications wait for the matching acknowledgment;
-// the agent rechecks revisions before writing, so external edits still reject safely.
+/** How long the phone keeps showing its own text while waiting for the
+ *  desktop to catch up, before deferring to whatever the desktop shows. */
+export const CATCH_UP_MS = 1500;
+
+function editableContext(c: TextContext | null | undefined): c is TextContext {
+  return !!c && c.available && c.editable && !c.protected && !c.password && !c.terminal;
+}
+function sameField(a: TextContext, b: TextContext) {
+  return a.fieldId === b.fieldId && a.windowStart === b.windowStart;
+}
+
+// Phone edits are applied optimistically and sent one at a time, each only
+// once the desktop shows the exact text it was computed against (so its
+// offsets are valid). The phone never displays a desktop snapshot it knows is
+// history - text from before edits that are queued, in flight, or written but
+// not yet visible - because showing it made typed letters flicker away and
+// back. Anything genuinely new (a focus or privacy change, a different value,
+// or the catch-up deadline passing) still replaces the phone's view.
 export class RemoteText {
   context: TextContext | null = null;
   view: TextContext | null = null;
   private pending: Pending[] = [];
+  private inFlight = false;
   private nextId = 0;
-  constructor(private send: (message: TrackpadMessage) => void) {}
-  clear() { this.context = null; this.view = null; this.pending = []; }
+  /** Values the desktop may still report that are older than the view. */
+  private history = new Set<string>();
+  /** When the phone started waiting for the desktop, while it waits. */
+  private waitingSince: number | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private send: (message: TrackpadMessage) => void,
+    private onChange: (view: TextContext | null) => void = () => {},
+    private now: () => number = () => Date.now(),
+    private schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = (fn, ms) => setTimeout(fn, ms),
+  ) {}
+
+  clear() {
+    clearTimeout(this.timer);
+    this.context = null; this.view = null; this.pending = []; this.inFlight = false;
+    this.history.clear(); this.waitingSince = null;
+  }
+
+  /** Give up on everything local and show the desktop as it is. */
+  private resync(next: TextContext) {
+    clearTimeout(this.timer);
+    this.pending = []; this.inFlight = false; this.history.clear(); this.waitingSince = null;
+    this.context = next;
+    this.view = next;
+  }
+
+  private settled() {
+    return !this.pending.length && !this.inFlight && this.history.size === 0;
+  }
+
+  private wait() {
+    if (this.waitingSince === null) this.waitingSince = this.now();
+    clearTimeout(this.timer);
+    this.timer = this.schedule(() => {
+      if (this.waitingSince === null || !this.context) return;
+      if (this.now() - this.waitingSince >= CATCH_UP_MS) {
+        this.resync(this.context);
+        this.onChange(this.view);
+      }
+    }, CATCH_UP_MS);
+  }
+
+  /** Send the head edit once the desktop shows the text it was made against. */
+  private pump() {
+    const head = this.pending[0];
+    if (this.inFlight) return;
+    if (!head) {
+      if (this.history.size) this.wait();
+      return;
+    }
+    const ctx = this.context;
+    if (!editableContext(ctx) || !sameField(ctx, head.before)) { if (ctx) this.resync(ctx); return; }
+    if (ctx.value !== head.before.value) { this.wait(); return; }
+    this.waitingSince = null;
+    clearTimeout(this.timer);
+    head.message.baseRevision = ctx.revision;
+    this.inFlight = true;
+    this.send(head.message);
+  }
+
   receive(next: TextContext) {
     const first = this.pending[0];
-    if (first && next.requestId === first.message.requestId) {
-      const completed = inlineCompletion(first.after, next);
+    if (first && this.inFlight && next.requestId === first.message.requestId) {
+      this.inFlight = false;
+      // A selection reaching the end of the text has the same shape as an
+      // inline suggestion; only typed text can produce one.
+      const completed = !first.message.selectionOnly && inlineCompletion(first.after, next);
       // A suggestion can arrive after the previous acknowledgment but before
       // this edit is applied. Retry only an untouched typed prefix at a newer
       // revision; a real external edit, focus change or privacy change stops it.
       if (next.rejected && !completed && next.revision !== first.message.baseRevision &&
         inlineCompletion(first.before, next) && replaceCompletion(first, next)) {
         this.context = next;
-        first.message.baseRevision = next.revision;
         first.message.requestId = ++this.nextId;
-        this.send(first.message);
+        this.pump();
         return;
       }
-      // The agent bumps the revision on any change it observes, including a
-      // caret or selection update the app publishes a moment after the last
-      // acknowledgment. If the text this edit was computed against is exactly
-      // what the desktop holds now, its offsets are still valid: resend it at
-      // the new revision instead of dropping it, which snapped the phone field
-      // back (typed characters vanished, selection handles jumped).
-      if (next.rejected && !completed && next.revision !== first.message.baseRevision &&
-        (first.retries ?? 0) < 3 && next.fieldId === first.before.fieldId &&
-        next.windowStart === first.before.windowStart && next.value === first.before.value &&
-        next.available && next.editable && !next.protected && !next.password && !next.terminal) {
-        first.retries = (first.retries ?? 0) + 1;
-        this.context = next;
-        first.message.baseRevision = next.revision;
-        first.message.requestId = ++this.nextId;
-        this.send(first.message);
-        return;
+      if (next.rejected && !completed && editableContext(next) && sameField(next, first.before)) {
+        if (next.stale && (first.retries ?? 0) < 8) {
+          // Not applied, only out of date (usually a late caret update bumped
+          // the revision): resend once the desktop shows the base text.
+          first.retries = (first.retries ?? 0) + 1;
+          first.message.requestId = ++this.nextId;
+          this.context = next;
+          this.history.add(next.value);
+          this.pump();
+          return;
+        }
+        if (next.applied) {
+          // Written but not visible yet. Keep the typed text; whatever the
+          // desktop shows until it catches up is history.
+          this.pending.shift();
+          this.history.add(first.before.value);
+          if (next.value !== first.after.value) this.history.add(next.value);
+          this.context = next;
+          this.pump();
+          return;
+        }
       }
       this.pending.shift();
       if ((!completed && (next.rejected || next.value !== first.after.value)) ||
-        next.fieldId !== this.context?.fieldId || next.windowStart !== this.context.windowStart ||
-        !next.available || !next.editable || next.protected || next.password) {
-        this.pending = [];
-      } else if (completed && this.pending.length && !replaceCompletion(this.pending[0], next)) {
-        this.pending = [];
+        !this.context || !sameField(next, this.context) || !editableContext(next)) {
+        this.resync(next);
+        return;
+      }
+      if (completed && this.pending.length && !replaceCompletion(this.pending[0], next)) {
+        this.resync(next);
+        return;
       }
       this.context = next;
-      if (this.pending.length) {
-        this.pending[0].message.baseRevision = next.revision;
-        this.send(this.pending[0].message);
-      } else this.view = next;
+      this.history.clear();
+      if (this.pending.length) this.pump();
+      else { this.waitingSince = null; clearTimeout(this.timer); this.view = next; }
       return;
     }
-    // Polling can observe an in-flight edit before its acknowledgment. Do not
-    // replace newer phone input with that intermediate desktop value. Focus and
-    // privacy changes still take effect immediately.
-    if (first && next.fieldId === this.context?.fieldId && next.available &&
-      next.editable && !next.protected && !next.password && !next.requestId) return;
-    this.pending = [];
-    this.context = next;
-    this.view = next;
+    // A notification while local edits are outstanding: track the desktop's
+    // revision, but only show it if it is genuinely new. Focus and privacy
+    // changes still take effect immediately.
+    if (!this.settled() && this.context && !next.requestId && editableContext(next) && sameField(next, this.context)) {
+      this.context = next;
+      const expected = this.pending.length ? null : this.view;
+      if (expected && next.value === expected.value &&
+        (next.selectionStart !== expected.selectionStart || next.selectionEnd !== expected.selectionEnd) &&
+        this.waitingSince !== null && this.now() - this.waitingSince < CATCH_UP_MS) {
+        return; // the text has landed; its caret is still on the way
+      }
+      if (expected && next.value === expected.value) {
+        // Caught up with everything the phone sent.
+        this.history.clear();
+        this.waitingSince = null;
+        clearTimeout(this.timer);
+        this.view = next;
+        return;
+      }
+      if (this.history.has(next.value) || this.pending.some((p) => p.before.value === next.value || p.after.value === next.value) ||
+        (this.inFlight && this.pending[0]?.after.value === next.value)) {
+        this.pump();
+        return; // history, or an in-flight edit landing: keep the phone's text
+      }
+      if (this.pending.length && !this.inFlight && next.value !== this.pending[0].before.value && this.waitingSince !== null &&
+        this.now() - this.waitingSince < CATCH_UP_MS) {
+        return; // still converging; the deadline resolves anything stuck
+      }
+      if (this.inFlight) return; // its acknowledgment decides
+      this.resync(next);
+      return;
+    }
+    this.resync(next);
   }
+
   replace(start: number, end: number, text: string, selectionOnly = false) {
     const view = this.view;
     if (!view?.available || !view.editable || view.terminal || view.protected || view.password) return false;
@@ -108,12 +217,26 @@ export class RemoteText {
     // latest matters: replace a queued (not yet sent) selection-only update
     // rather than making the desktop replay each one a round trip at a time.
     const last = this.pending.at(-1);
-    if (selectionOnly && this.pending.length > 1 && last?.message.selectionOnly) {
+    const lastQueued = last && !(this.inFlight && this.pending.length === 1);
+    if (selectionOnly && lastQueued && last.message.selectionOnly) {
       this.pending[this.pending.length - 1] = { message, before: last.before, after: this.view };
       return true;
     }
+    // Typing while the desktop is busy: fold an edit that lies within the
+    // text a queued (unsent) edit inserts into that edit, so a slow app gets
+    // one round trip for the whole burst instead of one per letter.
+    if (!selectionOnly && lastQueued && !last.message.selectionOnly) {
+      const m = last.message;
+      const insertedEnd = m.start + Array.from(m.text).length;
+      if (start >= m.start && end <= insertedEnd) {
+        const inserted = Array.from(m.text);
+        const text2 = inserted.slice(0, start - m.start).join("") + text + inserted.slice(end - m.start).join("");
+        this.pending[this.pending.length - 1] = { message: { ...m, text: text2 }, before: last.before, after: this.view };
+        return true;
+      }
+    }
     this.pending.push({ message, before: view, after: this.view });
-    if (this.pending.length === 1) this.send(message);
+    this.pump();
     return true;
   }
 }

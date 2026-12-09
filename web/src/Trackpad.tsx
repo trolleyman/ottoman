@@ -60,7 +60,8 @@ function TouchArea({
   const [typingContext, setTypingContext] = useState(0);
   const [remote, setRemote] = useState<TrackpadMessageTextContext | null>(null);
   const remoteModel = useRef<RemoteText | null>(null);
-  if (remoteModel.current == null) { remoteModel.current = new RemoteText(send); }
+  // The model can change its view on its own (a catch-up deadline passing).
+  if (remoteModel.current == null) { remoteModel.current = new RemoteText(send, (view) => setRemote(view)); }
   const navigationAnchor = useRef<number | null>(null);
   const navigationX = useRef<number | undefined>(undefined);
   const typingMemory = useRef<{ field?: string; period: number | null; suppress: boolean; space: number | null }>({ period: null, suppress: false, space: null });

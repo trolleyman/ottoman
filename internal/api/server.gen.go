@@ -746,6 +746,8 @@ type TrackpadMessageTextType string
 
 // TrackpadMessageTextContext Focused field window. All offsets are absolute Unicode code-point offsets. Unavailable or protected fields carry no text.
 type TrackpadMessageTextContext struct {
+	// Applied With rejected, the edit was written but the field had not shown it before the acknowledgment deadline; the desktop is expected to catch up.
+	Applied   *bool  `json:"applied,omitempty"`
 	Available bool   `json:"available"`
 	Editable  bool   `json:"editable"`
 	FieldId   string `json:"fieldId"`
@@ -762,7 +764,10 @@ type TrackpadMessageTextContext struct {
 	Revision       int   `json:"revision"`
 	SelectionEnd   int   `json:"selectionEnd"`
 	SelectionStart int   `json:"selectionStart"`
-	Terminal       bool  `json:"terminal,omitempty"`
+
+	// Stale With rejected, the edit was not applied only because its base revision was out of date; it is safe to resend against this snapshot.
+	Stale    *bool `json:"stale,omitempty"`
+	Terminal bool  `json:"terminal,omitempty"`
 
 	// TerminalColors Terminal foreground colour runs, with absolute Unicode code-point offsets.
 	TerminalColors []TerminalColor                `json:"terminalColors,omitempty"`

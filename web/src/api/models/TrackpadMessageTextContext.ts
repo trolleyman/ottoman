@@ -33,5 +33,13 @@ export type TrackpadMessageTextContext = {
     maskedLength?: number;
     requestId?: number;
     rejected?: boolean;
+    /**
+     * With rejected, the edit was not applied only because its base revision was out of date; it is safe to resend against this snapshot.
+     */
+    stale?: boolean;
+    /**
+     * With rejected, the edit was written but the field had not shown it before the acknowledgment deadline; the desktop is expected to catch up.
+     */
+    applied?: boolean;
 };
 

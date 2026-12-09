@@ -6,6 +6,11 @@ const context: TrackpadMessageTextContext = {
  type:"textcontext", fieldId:"focus-a", revision:1, value:"a😀b",selectionStart:2,selectionEnd:2,
  windowStart:0, available:true, editable:true, multiline:true,protected:false,password:false,
 };
+function applyEdit(value: string, edit: { start: number; end: number; text: string; selectionOnly?: boolean }) {
+ if (edit.selectionOnly) return value;
+ const chars=Array.from(value);
+ return chars.slice(0,edit.start).join("")+edit.text+chars.slice(edit.end).join("");
+}
 function setup() {
  const sent: TrackpadMessage[]=[];const model=new RemoteText(v=>sent.push(v));model.receive(context);return {model,sent};
 }
@@ -32,49 +37,53 @@ describe("native text synchronization",()=>{
   let caret=2;
   for(const char of burst) {model.replace(caret,caret,char);caret++;}
   const optimistic=model.view!.value;
-  let value=context.value;
-  for(let i=0;i<burst.length;i++) {
-   const chars=Array.from(value); chars.splice(2+i,0,burst[i]); value=chars.join("");
+  let value=context.value, revision=1, acked=0;
+  while (acked<sent.length) {
+   const edit=sent[acked++]; if(edit.type!=="textedit") throw Error("Expected text edit");
+   value=applyEdit(value,edit);
+   const caretAt=edit.start+Array.from(edit.text).length;
+   const echo={...context,value,selectionStart:caretAt,selectionEnd:caretAt,revision:++revision};
    // A newer poll result used to discard the remaining keystrokes here.
-   const echo={...context,value,selectionStart:3+i,selectionEnd:3+i,revision:2+i};
    model.receive(echo);
    expect(model.view?.value).toBe(optimistic);
-   model.receive({...echo,requestId:i+1});
+   model.receive({...echo,requestId:edit.requestId});
    expect(model.view?.value).toBe(optimistic);
   }
-  expect(sent.length).toBe(burst.length);
+  // Letters typed while one edit was in flight travel together.
+  expect(sent.length).toBeLessThan(burst.length);
+  expect(value).toBe(optimistic);
   expect(model.context?.value).toBe(optimistic);
  });
  test("preserves every queued letter while Chrome keeps appending a selected suggestion",()=>{
   const {model,sent}=setup();
   model.receive({...context,value:"",selectionStart:0,selectionEnd:0});
   for (const [i,char] of Array.from("going").entries()) model.replace(i,i,char);
-  let prefix="";
-  for (const [i,char] of Array.from("going").entries()) {
-   const edit=sent[i];
-   expect(edit.type).toBe("textedit");
-   if(edit.type!=="textedit") throw Error("Expected text edit");
-   expect(edit.start).toBe(i);
-   expect(edit.end).toBe(i===0?0:i+6);
-   prefix+=char;
-   const next={...context,value:prefix+"oogle!",selectionStart:i+1,selectionEnd:i+7,revision:i+2,requestId:edit.requestId};
+  let desktop="", revision=1, acked=0;
+  while (acked<sent.length) {
+   const edit=sent[acked++]; if(edit.type!=="textedit") throw Error("Expected text edit");
+   // Each edit must replace the selected suggestion, never type into it.
+   const typed=applyEdit(desktop,edit);
+   expect(typed).not.toContain("oogle!");
+   desktop=typed+"oogle!";
+   const next={...context,value:desktop,selectionStart:desktop.length-6,selectionEnd:desktop.length,revision:++revision,requestId:edit.requestId};
    // A poll can arrive before the matching acknowledgment.
    model.receive({...next,requestId:undefined});
    model.receive(next);
-   if(i<4) expect(model.view?.value).toBe("going");
   }
+  expect(desktop).toBe("goingoogle!");
   expect(model.view?.value).toBe("goingoogle!");
-  expect(sent.length).toBe(5);
  });
  test("retries an unapplied letter when a late completion advances the revision",()=>{
   const {model,sent}=setup();
   model.receive({...context,value:"g",selectionStart:1,selectionEnd:1});
   model.replace(1,1,"o"); model.replace(2,2,"i"); model.replace(3,3,"n"); model.replace(4,4,"g");
   model.receive({...context,value:"google.com",selectionStart:1,selectionEnd:10,revision:2,requestId:1,rejected:true});
-  expect(sent[1]).toMatchObject({type:"textedit",start:1,end:10,text:"o",baseRevision:2,requestId:5});
+  expect(sent[1]).toMatchObject({type:"textedit",start:1,end:10,text:"o",baseRevision:2});
   expect(model.view?.value).toBe("going");
-  model.receive({...context,value:"go",selectionStart:2,selectionEnd:2,revision:3,requestId:5});
-  expect(sent[2]).toMatchObject({start:2,end:2,text:"i",baseRevision:3});
+  const retried=sent[1]; if(retried.type!=="textedit") throw Error("Expected text edit");
+  model.receive({...context,value:"go",selectionStart:2,selectionEnd:2,revision:3,requestId:retried.requestId});
+  // The letters typed meanwhile follow as one edit.
+  expect(sent[2]).toMatchObject({start:2,end:2,text:"ing",baseRevision:3});
  });
  test("retries replacement of a selected suggestion when only its suffix changes",()=>{
   const {model,sent}=setup();
@@ -180,7 +189,7 @@ describe("edit acknowledgment races", () => {
   expect(sent[1]).toMatchObject({baseRevision:2,text:"y"});
   // The app published its caret late: revision 3, same text. "y" was rejected.
   const second=sent[1]; if(second.type!=="textedit") throw Error("Expected text edit");
-  model.receive({...context,value:"a😀xb",selectionStart:3,selectionEnd:3,revision:3,requestId:second.requestId,rejected:true});
+  model.receive({...context,value:"a😀xb",selectionStart:3,selectionEnd:3,revision:3,requestId:second.requestId,rejected:true,stale:true});
   expect(sent.length).toBe(3);
   expect(sent[2]).toMatchObject({type:"textedit",baseRevision:3,start:3,end:3,text:"y"});
   expect(model.view?.value).toBe("a😀xyb");
