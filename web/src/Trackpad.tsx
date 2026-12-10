@@ -285,10 +285,6 @@ function TouchArea({
     setTypingContext((value) => value + 1);
   }, [connected, settings.mirrorFocusedText, textContext?.fieldId, textContext?.protected, textContext?.password]);
   useEffect(() => {
-    // Tell the computer whether to predict through stalls; resent on reconnect.
-    if (connected) send({ type: "prediction", enabled: settings.cursorPrediction } as unknown as TrackpadMessage);
-  }, [connected, settings.cursorPrediction, send]);
-  useEffect(() => {
     // Text diagnostics: what the field shows, by length and offsets only.
     if (!remote?.available) return;
     send({ type: "debug", kind: "view", len: Array.from(remote.value).length, sel: [remote.selectionStart, remote.selectionEnd], rev: remote.revision, t: Math.round(performance.now()) } as unknown as TrackpadMessage);
@@ -945,9 +941,6 @@ function TouchArea({
   const onTouchEnd = (e: React.TouchEvent) => {
     cancelRightClick();
     e.preventDefault();
-    // The finger lifted after moving the cursor: lets the computer's stall
-    // prediction take back any overshoot straight away.
-    if (!e.touches.length && !twoFingerRef.current && gestureMoved.current) send({ type: "moveend" } as unknown as TrackpadMessage);
     if (rightClicked.current) {
       if (!e.touches.length) { rightClicked.current = false; touchStartPos.current = null; lastTouchRef.current = null; lastGestureAllowsDrag.current = false; }
       return;

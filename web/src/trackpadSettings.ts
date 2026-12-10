@@ -43,8 +43,6 @@ export interface TrackpadSettings extends KeyboardSettings {
   rightClickSlop: number;
   customKeyboard: boolean;
   volumeKeysControlOutput: boolean;
-  /** Keep the cursor moving through brief Wi-Fi stalls (see agent/predict.go). */
-  cursorPrediction: boolean;
 }
 
 export const DEFAULT_SETTINGS: TrackpadSettings = {
@@ -72,7 +70,6 @@ export const DEFAULT_SETTINGS: TrackpadSettings = {
   rightClickSlop: 6,
   customKeyboard: true,
   volumeKeysControlOutput: true,
-  cursorPrediction: true,
   suggestionsAboveControls: true,
   numberRow: true,
   tallerKeys: true,
@@ -112,7 +109,7 @@ export function parseSettings(value: unknown): TrackpadSettings {
   const settings = { ...DEFAULT_SETTINGS };
   if (!value || typeof value !== "object" || Array.isArray(value)) return settings;
   const saved = value as Record<string, unknown>;
-  for (const key of ["terminalScrollback", "tabKey", "emojiKey", "autocorrect", "adaptiveKeys", "debugKeySizes", "previewNavigation", "suggestionsAboveControls", "mirrorFocusedText", "numberRow", "tallerKeys", "symbolHints", "doubleSpacePeriod", "haptics", "holdRightClick", "customKeyboard", "volumeKeysControlOutput", "cursorPrediction", "periodKey", "commaKey", "swipeTyping"] as const) {
+  for (const key of ["terminalScrollback", "tabKey", "emojiKey", "autocorrect", "adaptiveKeys", "debugKeySizes", "previewNavigation", "suggestionsAboveControls", "mirrorFocusedText", "numberRow", "tallerKeys", "symbolHints", "doubleSpacePeriod", "haptics", "holdRightClick", "customKeyboard", "volumeKeysControlOutput", "periodKey", "commaKey", "swipeTyping"] as const) {
     if (typeof saved[key] === "boolean") settings[key] = saved[key];
   }
   for (const { key, min, max } of [...KEYBOARD_TIMINGS, ...TRACKPAD_RANGES, ...TRACKPAD_GESTURES, { key: "spaceCursorSensitivity", min: 0.5, max: 5 } as const]) {
