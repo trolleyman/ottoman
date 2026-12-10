@@ -36,6 +36,8 @@ export function KeyboardSettingsPanel({ settings, onSettingsChange, onBack }: {
       <h3>Gestures</h3>{fields([["Hold to right-click", "holdRightClick"]])}
       <div className="input-settings-group">{TRACKPAD_GESTURES.map(({ key, label, min, max, step, unit }) => <label key={key} className="input-setting-row">{label}<span><input type="number" aria-label={label} min={min} max={max} step={step} disabled={!settings.holdRightClick} value={settings[key]} onChange={e => { const value = e.target.valueAsNumber; if (Number.isFinite(value)) onSettingsChange({ [key]: Math.min(max, Math.max(min, value)) }); }} /> {unit}</span></label>)}</div>
       {fields([["Volume keys control selected output", "volumeKeysControlOutput"]])}
+      {fields([["Cursor prediction", "cursorPrediction"]])}
+      <p>When Wi-Fi briefly holds up your movements, the computer keeps the cursor moving at your recent speed, then corrects it once they arrive. Turn off if the cursor ever drifts past where you stopped.</p>
     </div>
     <button type="button" className="input-settings-reset" onClick={() => { onSettingsChange({ ...DEFAULT_SETTINGS }); setReset(true); }}>Reset all settings to defaults</button>
     {reset && <p role="status">Settings reset to defaults.</p>}

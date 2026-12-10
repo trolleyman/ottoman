@@ -824,6 +824,12 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
+	// Every mouse operation on this connection goes through the predictor's
+	// lock (see predict.go), so predicted steps never interleave with input.
+	predictor := newCursorPredictor(a.mouse)
+	mouse := lockedMouse{predictor}
+	go predictor.run(ctx)
+
 	modifierToKey := func(m api.Modifier) string {
 		switch m {
 		case api.Shift:
@@ -870,7 +876,7 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 	// backend on Wayland, where the socket and input injection work fine but
 	// the cursor position can't be queried.
 	msg := api.TrackpadMessage{}
-	mx, my, posErr := a.mouse.GetPosition()
+	mx, my, posErr := mouse.GetPosition()
 	posSupported := posErr == nil
 	if posSupported {
 		msg.FromTrackpadMessageMousePositionUpdate(api.TrackpadMessageMousePositionUpdate{X: mx, Y: my})
@@ -902,7 +908,7 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 					var x, y int32
 					if !posReady.Swap(false) {
 						// Poll current position to catch external movement
-						mx, my, err := a.mouse.GetPosition()
+						mx, my, err := mouse.GetPosition()
 						if err != nil {
 							continue
 						}
@@ -941,7 +947,7 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 			a.keyboard.KeyUp(key, nil)
 		}
 		for btn := range heldButtons {
-			a.mouse.ButtonUp(btn)
+			mouse.ButtonUp(btn)
 		}
 		updateModifiers(nil) // release any held modifier keys
 	}()
@@ -967,6 +973,28 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 		if diag.Observe(data) {
 			continue
 		}
+		// Phone-side extras outside the generated protocol: the prediction
+		// setting, the end of a one-finger stroke, and moves stamped with the
+		// phone's clock (which the predictor needs).
+		var extra struct {
+			Type    string   `json:"type"`
+			Enabled *bool    `json:"enabled"`
+			T       *float64 `json:"t"`
+			Dx, Dy  float64
+		}
+		if json.Unmarshal(data, &extra) == nil {
+			switch {
+			case extra.Type == "prediction" && extra.Enabled != nil:
+				predictor.SetEnabled(*extra.Enabled)
+				continue
+			case extra.Type == "moveend":
+				predictor.End()
+				continue
+			case extra.Type == "mousemoverel" && extra.T != nil:
+				predictor.Move(extra.Dx, extra.Dy, *extra.T, time.Now())
+				continue
+			}
+		}
 
 		var msg api.TrackpadMessage
 		if err := json.Unmarshal(data, &msg); err != nil {
@@ -985,23 +1013,23 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 			textSession.Edit(ctx, v)
 
 		case api.TrackpadMessageMouseMoveRelative:
-			a.mouse.MoveRelative(v.Dx, v.Dy)
+			mouse.MoveRelative(v.Dx, v.Dy)
 		case api.TrackpadMessageMouseClick:
 			updateModifiers(v.Modifiers)
-			a.mouse.Click(input.ParseMouseButton(string(v.Btn)))
+			mouse.Click(input.ParseMouseButton(string(v.Btn)))
 		case api.TrackpadMessageMouseDown:
 			updateModifiers(v.Modifiers)
 			btn := input.ParseMouseButton(string(v.Btn))
-			a.mouse.ButtonDown(btn)
+			mouse.ButtonDown(btn)
 			heldButtons[btn] = true
 		case api.TrackpadMessageMouseUp:
 			updateModifiers(v.Modifiers)
 			btn := input.ParseMouseButton(string(v.Btn))
-			a.mouse.ButtonUp(btn)
+			mouse.ButtonUp(btn)
 			delete(heldButtons, btn)
 		case api.TrackpadMessageMouseScroll:
 			precise := v.Precise != nil && *v.Precise
-			a.mouse.Scroll(int(v.Dx), int(v.Dy), precise)
+			mouse.Scroll(int(v.Dx), int(v.Dy), precise)
 		case api.TrackpadMessageKeyDown:
 			updateModifiers(v.Modifiers)
 			a.keyboard.KeyDown(v.Key, nil)
@@ -1017,7 +1045,7 @@ func (a *Agent) handleTrackpad(w http.ResponseWriter, r *http.Request) {
 			updateModifiers(nil)
 			a.typeText(v.Text)
 		case api.TrackpadMessageMouseMoveTo:
-			a.mouse.MoveTo(v.X, v.Y)
+			mouse.MoveTo(v.X, v.Y)
 		}
 	}
 }
