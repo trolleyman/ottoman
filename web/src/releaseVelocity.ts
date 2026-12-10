@@ -7,7 +7,7 @@
  *  pause before lifting brings the velocity to (near) zero. */
 export class ReleaseVelocity {
   private samples: { t: number; x: number; y: number }[] = [];
-  constructor(private windowMs = 80) {}
+  constructor(private windowMs = 80, private stillMs = 32) {}
   reset() { this.samples = []; }
   /** Record the gesture's cumulative position (any consistent units). */
   add(t: number, x: number, y: number) {
@@ -17,6 +17,10 @@ export class ReleaseVelocity {
   }
   /** Units per millisecond at time `now` (the release). */
   velocity(now: number): { x: number; y: number } {
+    // Held still before lifting: no coast at all. Averaging over the window
+    // would otherwise still coast at a fraction of the earlier speed - a small
+    // late lurch after the finger had visibly stopped.
+    if (!this.samples.length || now - this.samples[this.samples.length - 1].t > this.stillMs) return { x: 0, y: 0 };
     const recent = this.samples.filter((s) => s.t >= now - this.windowMs);
     if (recent.length < 2) return { x: 0, y: 0 };
     const first = recent[0], last = recent[recent.length - 1];

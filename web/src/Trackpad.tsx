@@ -960,7 +960,7 @@ function TouchArea({
         ) {
           send({ type: "mouseclick", btn: MouseButton.RIGHT, modifiers: activeModifiers });
           // Only trigger inertia if the user was scrolling recently and with sufficient velocity
-        } else if (Math.abs(vx) > 0.1 || Math.abs(vy) > 0.1) {
+        } else if (Math.abs(vx) > 0.12 || Math.abs(vy) > 0.12) {
           let cx = vx;
           let cy = vy;
           let lastT = performance.now();

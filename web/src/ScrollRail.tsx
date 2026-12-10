@@ -38,7 +38,8 @@ export function ScrollRail({ send, sensitivity, friction, haptics, onInteract }:
     // lifting means stop, not carry on as if still dragging.
     const lifted = release.current.velocity(performance.now()).y;
     state.velocity = Math.max(-3, Math.min(3, lifted));
-    if (cancelled || Math.abs(state.velocity) < 0.03) {
+    // A release slower than this is a placement, not a flick.
+    if (cancelled || Math.abs(state.velocity) < 0.12) {
       setPhase("idle");
       return;
     }
