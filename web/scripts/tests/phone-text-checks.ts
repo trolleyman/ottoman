@@ -24,7 +24,7 @@ export async function checkPhoneText(page: Page, out: string) {
     const messages = await fixture("log") as { type: string; key?: string }[];
     assert(!messages.some(message => message.type === "keydown" && /^(ArrowUp|ArrowDown|Home|End)$/.test(message.key || "")), "Phone navigation must not send host line-navigation keys");
     await field.evaluate((element: HTMLTextAreaElement) => { element.focus(); element.setSelectionRange(1, 6); document.dispatchEvent(new Event("selectionchange")); });
-    await page.waitForTimeout(50);
+    await page.waitForTimeout(200); // keystroke-driven selections settle first
     if (available) assert((await fixture("context.selectionStart")) === 1 && (await fixture("context.selectionEnd")) === 6, "Document selection changes must synchronize iOS-style selection handles");
     assert(await field.evaluate((element: HTMLTextAreaElement) => element.selectionStart === 1 && element.selectionEnd === 6), "Native selection must remain stable");
     await field.evaluate((element: HTMLTextAreaElement) => { element.setSelectionRange(0, 0); document.dispatchEvent(new Event("selectionchange")); element.scrollTop = 0; });

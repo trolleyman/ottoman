@@ -210,8 +210,12 @@ function TouchArea({
     [activeModifiers, send],
   );
 
+  // A dragged selection is only sent once the handle settles. Anything else
+  // that acts on the desktop's selection has to send it first.
+  const flushSelection = useRef(() => {});
   const sendKeyPress = useCallback(
     (key: string, modifiers: Modifier[] = []) => {
+      flushSelection.current();
       send({ type: "keydown", key, modifiers });
       modifierState.current.consume();
       const remaining = modifierState.current.active;
@@ -344,7 +348,7 @@ function TouchArea({
   // and focus (Shift+Arrow moves the focus). Lets a dragged handle be replayed
   // as a few Shift+Arrows instead of rebuilding the selection every event.
   const richSelection = useRef<{ fieldId: string; anchor: number; focus: number } | null>(null);
-  const richTarget = useRef<{ start: number; end: number } | null>(null);
+  const richTarget = useRef<{ fieldId: string; start: number; end: number } | null>(null);
   const richTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastRichRequest = useRef<{ start: number; end: number } | null>(null);
 
@@ -385,15 +389,33 @@ function TouchArea({
     const model = remoteModel.current!;
     const view = model.view;
     if (!view?.available || view.editable || view.terminal || view.password || view.protected) return;
-    richTarget.current = { start, end };
+    richTarget.current = { fieldId: view.fieldId, start, end };
     model.expectLocal({ ...view, selectionStart: start, selectionEnd: end });
     setRemote(model.view);
     clearTimeout(richTimer.current);
-    richTimer.current = setTimeout(() => {
+    richTimer.current = setTimeout(() => flushSelection.current(), 90);
+  }, []);
+  useEffect(() => {
+    flushSelection.current = () => {
       const target = richTarget.current;
-      if (target) selectRichText(target.start, target.end);
-    }, 90);
+      clearTimeout(richTimer.current);
+      richTarget.current = null;
+      // Focus may have moved on: never play the keys into another field.
+      if (target && target.fieldId === remoteModel.current!.view?.fieldId) selectRichText(target.start, target.end);
+    };
   }, [selectRichText]);
+  /** A key whose effect the phone can't predict is about to be sent. */
+  const releaseRemote = () => {
+    flushSelection.current();
+    remoteModel.current!.releaseLocal();
+    richSelection.current = null;
+  };
+  /** Typed or deleted text leaves a plain caret, known before the desktop
+   *  reports it; the next selection is planned from there. */
+  const placeRichCaret = (fieldId: string, caret: number) => {
+    richSelection.current = { fieldId, anchor: caret, focus: caret };
+    lastRichRequest.current = { start: caret, end: caret };
+  };
   useEffect(() => () => clearTimeout(richTimer.current), []);
 
   const editRichText = useCallback((start: number, end: number, text: string) => {
@@ -405,8 +427,7 @@ function TouchArea({
     const value = chars.slice(0, start - view.windowStart).join("") + text + chars.slice(end - view.windowStart).join("");
     const caret = start + characterCount(text);
     remoteModel.current!.expectLocal({ ...view, value, selectionStart: caret, selectionEnd: caret });
-    richSelection.current = { fieldId: view.fieldId, anchor: caret, focus: caret };
-    lastRichRequest.current = { start: caret, end: caret };
+    placeRichCaret(view.fieldId, caret);
     setRemote(remoteModel.current!.view);
   }, [selectRichText, sendKeyPress, send]);
 
@@ -537,14 +558,16 @@ function TouchArea({
     // Hold it while the keys play out: the desktop echoes each letter late,
     // and showing those echoes took back letters typed since.
     remoteModel.current!.expectLocal({ ...view, value, selectionStart: caret, selectionEnd: caret });
+    placeRichCaret(view.fieldId, caret);
     setRemote(remoteModel.current!.view);
   }, []);
 
   const appendText = useCallback((value: string, shifted = false, suggested = false) => {
     inputRef.current?.focus({ preventScroll: true });
     const modifiers = modifierState.current.active;
+    flushSelection.current();
     if (modifiers.some(modifier => modifier !== Modifier.SHIFT) && characterCount(value) === 1) {
-      remoteModel.current!.releaseLocal();
+      releaseRemote();
       sendKeyPress(value.toLocaleLowerCase(), combineModifiers(modifiers, shifted ? [Modifier.SHIFT] : []));
       return;
     }
@@ -650,7 +673,7 @@ function TouchArea({
     }
     navigationAnchor.current = null;
     navigationX.current = undefined;
-    remoteModel.current!.releaseLocal();
+    releaseRemote();
     sendKeyPress(key, modifiers);
     if (!view?.available) dismissDraft();
     showDraftIndicator();
@@ -1426,13 +1449,13 @@ function TouchArea({
               activeModifiers,
               shifted ? [Modifier.SHIFT] : [],
             );
-            remoteModel.current!.releaseLocal();
+            releaseRemote();
             sendKeyPress("Enter", modifiers);
             dismissDraft();
           }}
-          onTab={() => { remoteModel.current!.releaseLocal(); dismissDraft(); sendKeyPress("Tab", activeModifiers); }}
+          onTab={() => { releaseRemote(); dismissDraft(); sendKeyPress("Tab", activeModifiers); }}
           onPaste={() => {
-            remoteModel.current!.releaseLocal();
+            releaseRemote();
             dismissDraft();
             modifierState.current = new KeyboardModifiers(); syncModifiers();
             const modifier = remoteOS === "darwin" ? Modifier.META : Modifier.CTRL;

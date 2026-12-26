@@ -49,7 +49,9 @@ export function Fixture() {
   const log = useRef<TrackpadMessage[]>([]);
   const [epoch, setEpoch] = useState(0);
   const [connected, setConnected] = useState(true);
-  const [context, setContext] = useState(initial);
+  // `backward`: the selection was extended leftwards, so its moving end is
+  // selectionStart (which, like a real desktop's, never exceeds selectionEnd).
+  const [context, setContext] = useState<TrackpadMessageTextContext & { backward?: boolean }>(initial);
   const send = React.useCallback((message: TrackpadMessage) => {
     if ((message.type as string) === "debug") return; // diagnostics, not input
     log.current.push(message);
@@ -58,7 +60,7 @@ export function Fixture() {
         setContext(current => {
           if (!current.available || current.editable || current.terminal || current.password || current.protected) return current;
           const chars = Array.from(current.value);
-          let start = current.selectionStart, end = current.selectionEnd, value = current.value;
+          let start = current.selectionStart, end = current.selectionEnd, value = current.value, backward = false;
           const boundaries = [0, ...Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value), part => codePointOffset(value, part.index + part.segment.length))];
           const left = (offset: number) => boundaries.filter(point => point < offset).at(-1) ?? 0;
           const right = (offset: number) => boundaries.find(point => point > offset) ?? chars.length;
@@ -69,11 +71,13 @@ export function Fixture() {
             if (start === end) start = left(start);
             value = chars.slice(0, start).join("") + chars.slice(end).join(""); end = start;
           } else if (message.modifiers?.includes(Modifier.SHIFT)) {
-            end = message.key === "ArrowLeft" ? left(end) : right(end);
+            const anchor = current.backward ? end : start, from = current.backward ? start : end;
+            const focus = message.key === "ArrowLeft" ? left(from) : right(from);
+            start = Math.min(anchor, focus); end = Math.max(anchor, focus); backward = focus < anchor;
           } else {
             start = end = message.key === "ArrowLeft" ? (start !== end ? start : left(start)) : (start !== end ? end : right(end));
           }
-          return { ...current, value, selectionStart: start, selectionEnd: end, revision: current.revision + 1, requestId: undefined };
+          return { ...current, value, backward, selectionStart: start, selectionEnd: end, revision: current.revision + 1, requestId: undefined };
         });
       }
       return;
@@ -81,7 +85,7 @@ export function Fixture() {
     setContext(current => {
       const chars = Array.from(current.value);
       const value = message.selectionOnly ? current.value : chars.slice(0, message.start).join("") + message.text + chars.slice(message.end).join("");
-      return { ...current, value, revision: current.revision + 1, requestId: message.requestId, selectionStart: message.selectionOnly ? message.start : message.start + Array.from(message.text).length, selectionEnd: message.selectionOnly ? message.end : message.start + Array.from(message.text).length };
+      return { ...current, value, backward: false, revision: current.revision + 1, requestId: message.requestId, selectionStart: message.selectionOnly ? message.start : message.start + Array.from(message.text).length, selectionEnd: message.selectionOnly ? message.end : message.start + Array.from(message.text).length };
     });
   }, []);
   useEffect(() => { Object.assign(window, { fixture: {
