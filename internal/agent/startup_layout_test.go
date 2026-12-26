@@ -70,3 +70,27 @@ func TestLayoutForSetPrefersTheLastUsed(t *testing.T) {
 		t.Error("found a layout for a set nothing uses")
 	}
 }
+
+func TestTVToWakeOnlyWhenEveryScreenIsOff(t *testing.T) {
+	const otherTV = "GSM:OTHER:0x09"
+	for _, tc := range []struct {
+		name    string
+		screens []screenPower
+		tvs     []string
+		want    string
+		ok      bool
+	}{
+		{"all off", []screenPower{{edid: leftID}, {edid: tvID, tv: true}}, []string{tvID}, tvID, true},
+		{"prefers the connected TV", []screenPower{{edid: tvID, tv: true}}, []string{otherTV, tvID}, tvID, true},
+		{"TV not connected yet", []screenPower{{edid: leftID}}, []string{tvID}, tvID, true},
+		{"a monitor is on", []screenPower{{edid: tvID, tv: true}, {edid: leftID, on: true}}, []string{tvID}, "", false},
+		{"the TV is on", []screenPower{{edid: tvID, tv: true, on: true}, {edid: leftID}}, []string{tvID}, "", false},
+		{"no TV", []screenPower{{edid: leftID}}, nil, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, ok := tvToWake(tc.screens, tc.tvs); got != tc.want || ok != tc.ok {
+				t.Errorf("got %q (ok=%v), want %q (ok=%v)", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -22,7 +23,8 @@ import (
 //
 // Which screens to use follows from which ones are switched on: the TV off
 // means the monitors (Normal), the TV on with the monitors off means the TV
-// alone, and everything on means all of them. That is decided exactly once
+// alone, and everything on means all of them. With nothing switched on at all,
+// the TV is turned on and used: it's the only screen that can be. That is decided exactly once
 // per login screen, by the greeter agent, because it's the first thing on
 // screen after boot. The session inherits the decision instead of making its
 // own: `agent prepare-session` runs before GNOME Shell and installs the chosen
@@ -52,6 +54,15 @@ const (
 	// there is no route to the TV at all; a down TV on an up network costs
 	// tvConnectTimeout.
 	networkWait = 15 * time.Second
+
+	// screensRecheck is how long to give the monitors before believing that
+	// every screen is off: one can be slow to answer DDC/CI just after boot, and
+	// the answer decides whether to turn the TV on.
+	screensRecheck = 3 * time.Second
+	// tvWakeInterval and tvWakeAttempts pace the Wake-on-LAN packets, which can
+	// be lost, until the TV's panel is lit.
+	tvWakeInterval = 8 * time.Second
+	tvWakeAttempts = 4
 
 	// carriedLayoutGrace is how long after startup a request to switch the
 	// session to the layout it inherited from the login screen is treated as
@@ -106,6 +117,27 @@ func startupMonitorSet(screens []screenPower) ([]string, bool) {
 	return set, len(set) > 0
 }
 
+// tvToWake picks the TV to turn on when no screen is on, preferring one the
+// computer can see. ok is false when a screen is already on, or there's no TV.
+func tvToWake(screens []screenPower, tvs []string) (string, bool) {
+	connected := ""
+	for _, s := range screens {
+		if s.on {
+			return "", false
+		}
+		if s.tv && connected == "" {
+			connected = s.edid
+		}
+	}
+	if connected != "" {
+		return connected, true
+	}
+	if len(tvs) == 0 {
+		return "", false
+	}
+	return tvs[0], true
+}
+
 // layoutForSet picks the saved layout that uses exactly these screens,
 // preferring the last one used when several do.
 func layoutForSet(layouts *display.Layouts, set []string, last string) (api.Layout, bool) {
@@ -154,56 +186,37 @@ func (a *Agent) chooseLoginScreenLayout() {
 
 	// Start the TV probes first: they're the slow part, and nothing about them
 	// depends on the display having settled.
-	tvs := map[string]chan bool{}
-	for _, e := range a.registry.List() {
-		if e.Backend != store.BackendTV {
-			continue
-		}
-		host, ok := a.tv.Host(e.Edid)
-		if !ok {
-			continue
-		}
-		ch := make(chan bool, 1)
-		tvs[e.Edid] = ch
-		go func(edid, host string) { ch <- a.tvPanelOn(edid, host) }(e.Edid, host)
-	}
-	if len(tvs) == 0 {
+	probes := a.probeTVs()
+	if len(probes) == 0 {
 		time.Sleep(greeterSettle)
 		a.matchSessionArrangement()
 		return
 	}
 
 	time.Sleep(greeterSettle)
-	monitors, err := a.displayMgr.ListMonitors()
+	monitors, screens, err := a.readScreens(probes)
 	if err != nil {
 		log.Printf("Greeter: cannot read displays: %v", err)
 		return
 	}
-
-	known := a.knownIdentities()
-	var screens []screenPower
-	for _, m := range monitors {
-		if m.Edid == "" {
-			continue
+	tvs := make([]string, 0, len(probes))
+	for edid := range probes {
+		tvs = append(tvs, edid)
+	}
+	slices.Sort(tvs)
+	if _, dark := tvToWake(screens, tvs); dark {
+		time.Sleep(screensRecheck)
+		if monitors, screens, err = a.readScreens(a.probeTVs()); err != nil {
+			log.Printf("Greeter: cannot read displays: %v", err)
+			return
 		}
-		edid := display.ResolveIdentity(m.Edid, known)
-		_, isTV := tvs[edid]
-		screens = append(screens, screenPower{edid: edid, tv: isTV})
-	}
-	// The monitor checks run while the TV probes finish.
-	var wg sync.WaitGroup
-	for i := range screens {
-		wg.Add(1)
-		go func(s *screenPower) {
-			defer wg.Done()
-			if s.tv {
-				s.on = <-tvs[s.edid]
-			} else {
-				s.on = a.monitorOn(s.edid)
+		if tv, dark := tvToWake(screens, tvs); dark {
+			if monitors, screens, err = a.wakeTV(tv, screens); err != nil {
+				log.Printf("Greeter: every screen is off (screens: %s), and the TV can't be used: %v", describeScreens(screens), err)
+				return
 			}
-		}(&screens[i])
+		}
 	}
-	wg.Wait()
 
 	set, ok := startupMonitorSet(screens)
 	if !ok {
@@ -230,6 +243,109 @@ func (a *Agent) chooseLoginScreenLayout() {
 	}
 	a.currentLayout = layout.Id
 	writeLoginScreenChoice(layout.Id)
+}
+
+// probeTVs starts asking every configured TV whether it's on.
+func (a *Agent) probeTVs() map[string]chan bool {
+	probes := map[string]chan bool{}
+	for _, e := range a.registry.List() {
+		if e.Backend != store.BackendTV {
+			continue
+		}
+		host, ok := a.tv.Host(e.Edid)
+		if !ok {
+			continue
+		}
+		ch := make(chan bool, 1)
+		probes[e.Edid] = ch
+		go func(edid, host string) { ch <- a.tvPanelOn(edid, host) }(e.Edid, host)
+	}
+	return probes
+}
+
+// readScreens lists the connected screens and whether each is on, taking the
+// TVs' answers from probes. The monitor checks run while those finish.
+func (a *Agent) readScreens(probes map[string]chan bool) ([]api.Monitor, []screenPower, error) {
+	monitors, err := a.displayMgr.ListMonitors()
+	if err != nil {
+		return nil, nil, err
+	}
+	known := a.knownIdentities()
+	var screens []screenPower
+	for _, m := range monitors {
+		if m.Edid == "" {
+			continue
+		}
+		edid := display.ResolveIdentity(m.Edid, known)
+		_, isTV := probes[edid]
+		screens = append(screens, screenPower{edid: edid, tv: isTV})
+	}
+	var wg sync.WaitGroup
+	for i := range screens {
+		wg.Add(1)
+		go func(s *screenPower) {
+			defer wg.Done()
+			if s.tv {
+				s.on = <-probes[s.edid]
+			} else {
+				s.on = a.monitorOn(s.edid)
+			}
+		}(&screens[i])
+	}
+	wg.Wait()
+	return monitors, screens, nil
+}
+
+// wakeTV turns a TV on because no screen is, and returns the screens with it
+// counted as on. It doesn't wait for the panel: a TV in standby usually keeps
+// its HDMI link up, so the layout can be applied while it starts. Only a TV the
+// computer can't see yet is waited for.
+func (a *Agent) wakeTV(edid string, screens []screenPower) ([]api.Monitor, []screenPower, error) {
+	if _, ok := layoutForSet(a.layouts, []string{edid}, ""); !ok {
+		return nil, screens, errors.New("no saved layout uses only the TV")
+	}
+	if a.explicitSwitch.Load() {
+		return nil, screens, errors.New("a layout was requested meanwhile")
+	}
+	log.Printf("Greeter: every screen is off (screens: %s); turning on the TV", describeScreens(screens))
+	if err := a.tv.PowerOn(edid); err != nil {
+		return nil, screens, err
+	}
+	go a.keepWakingTV(edid)
+
+	known := a.knownIdentities()
+	deadline := time.Now().Add(tvWakeInterval * tvWakeAttempts)
+	for {
+		monitors, err := a.displayMgr.ListMonitors()
+		if err != nil {
+			return nil, screens, err
+		}
+		for _, m := range monitors {
+			if m.Edid != "" && display.ResolveIdentity(m.Edid, known) == edid {
+				return monitors, []screenPower{{edid: edid, tv: true, on: true}}, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, screens, errors.New("it never appeared as a display")
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// keepWakingTV re-sends the wake packet until the TV's panel is lit.
+func (a *Agent) keepWakingTV(edid string) {
+	host, _ := a.tv.Host(edid)
+	for attempt := 1; attempt < tvWakeAttempts; attempt++ {
+		time.Sleep(tvWakeInterval)
+		if a.tvPanelOn(edid, host) {
+			log.Printf("Greeter: the TV is on")
+			return
+		}
+		if err := a.tv.PowerOn(edid); err != nil {
+			log.Printf("Greeter: cannot wake the TV: %v", err)
+		}
+	}
+	log.Printf("Greeter: the TV did not confirm turning on")
 }
 
 // tvPanelOn reports whether a TV's panel is lit, within a couple of seconds

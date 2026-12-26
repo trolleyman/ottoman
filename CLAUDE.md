@@ -202,7 +202,9 @@ than persisting an empty one.
 **Startup layout** (`internal/agent/startup_layout.go`): decided **once, at the
 login screen**, from which screens are switched on - TV off -> the monitors
 (Normal), TV on and monitors off -> the TV alone, both -> all of them (With
-TV), each resolved to the saved layout using exactly that monitor set. The
+TV), each resolved to the saved layout using exactly that monitor set. With
+every screen off (checked twice, since a monitor can be slow to answer), it
+turns the TV on (Wake-on-LAN, retried until the panel is lit) and uses it. The
 greeter probes the TV over the network (TCP connect, then the webOS power
 state; it waits for the network only when there is no route at all) in
 parallel with DDC/CI reads of the monitors (an off monitor stops answering;

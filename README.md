@@ -2,7 +2,7 @@
 
 The login screen picks the layout the machine comes up in from which screens
 are switched on (TV off: the monitors; only the TV on: the TV; both: all of
-them), and the session starts directly in that layout - it is decided once,
+them; nothing on: the TV, which is turned on), and the session starts directly in that layout - it is decided once,
 not again after login. Layouts captured on
 Wayland use monitor identities to survive connector renumbering. On Xorg, stale
 or missing output names are rejected before any displays are disabled: recapture
