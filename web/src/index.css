@@ -387,3 +387,19 @@ html{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.native-drag-caret{pos
   .layout-action-compact span{display:none}
   .layout-field-wide{grid-column:1/-1}
 }
+
+/* The remote is an app, not a document: only its own panels scroll. */
+html:has(.pc-remote){height:100%;overflow:hidden;overscroll-behavior:none}
+body:has(.pc-remote){position:fixed;inset:0;overflow:hidden;overscroll-behavior:none}
+.remote-management{overscroll-behavior:contain}
+
+/* No header: the menu button floats over the trackpad's top-left corner, with
+ * the connection state as a dot on it. */
+.remote-content{position:relative}
+.remote-corner{position:absolute;z-index:40;top:16px;left:max(16px,calc(env(safe-area-inset-left) + 6px));width:40px;height:40px}
+.remote-corner button{display:grid;place-items:center;width:100%;height:100%;border:1px solid #ffffff1a;border-radius:9px;background:#18181bcc;color:#a1a1aa}
+.remote-corner .remote-connection{position:absolute;top:-3px;right:-3px;width:auto;pointer-events:none}
+.remote-corner .remote-connection i{width:10px;height:10px;border:2px solid #09090b}
+/* Other panels start with a Back button; it shares the menu button's row. */
+.remote-back,.input-settings header{margin-left:48px;min-height:40px}
+@media(min-width:1024px){.remote-corner{left:28px}.remote-management .remote-back{margin-left:52px}}

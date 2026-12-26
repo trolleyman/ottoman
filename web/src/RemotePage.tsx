@@ -12,6 +12,7 @@ import { MonitorDisplay } from "./MonitorDisplay";
 import { Audio } from "./Audio";
 import { LayoutManager } from "./LayoutEditor";
 import { ClientStatus } from "./ClientStatus";
+import { usePinnedPage } from "./usePinnedPage";
 import { useMonitorPower } from "./useMonitorPower";
 import { PowerToggle } from "./PowerToggle";
 import { useStore } from "./store";
@@ -42,6 +43,7 @@ export function RemotePage(props: {
   textContext: TrackpadMessageTextContext | null; connected: boolean; connecting: boolean; cursorPos: { x: number; y: number } | null;
   cursorSupported: boolean; send: (message: TrackpadMessage) => void;
 }) {
+  usePinnedPage();
   // Narrow subscription: re-render only when something shown here changes.
   const store = useStore(useShallow((s) => ({
     agentInfo: s.agentInfo, agentStatus: s.agentStatus, monitors: s.monitors, audioSinks: s.audioSinks,
@@ -58,7 +60,6 @@ export function RemotePage(props: {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarClosed, setSidebarClosed] = useState(false);
   const menu = useRef<HTMLElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
   const [audioTarget, setAudioTarget] = useState("");
   const controls = useRef(new Map<string, VolumeControl>());
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
@@ -102,12 +103,7 @@ export function RemotePage(props: {
   const connectionStatus = props.connected ? "Connected" : props.connecting ? "Connecting" : "Disconnected";
   const navigate = (next: Panel) => { setPanel(next); setMenuOpen(false); };
   return <main className={`pc-remote ${wide && !sidebarClosed ? "remote-has-sidebar" : ""}`}>
-    <header className="remote-header">
-      <button ref={menuButton} type="button" aria-label="Open menu" aria-expanded={visible} aria-controls="remote-menu" onClick={() => wide ? setSidebarClosed(value => !value) : setMenuOpen(value => !value)}><span className="remote-menu-icon" aria-hidden="true"><i /><i /><i /></span></button>
-      <h1>{store.agentInfo?.hostname || "Computer"}</h1>
-      {document.fullscreenEnabled && <button className="remote-fullscreen" aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"} onClick={() => { setError(""); void (fullscreen ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => setError("Fullscreen could not open.")); }}>{fullscreen ? <Minimize /> : <Maximize />}</button>}
-      <span className="remote-connection" role="status" aria-label={connectionStatus} title={connectionStatus}><i data-connected={props.connected} aria-hidden="true" /></span>
-    </header>
+    <h1 className="sr-only">{store.agentInfo?.hostname || "Computer"}</h1>
     <button className="remote-menu-scrim" data-open={menuOpen && !wide} aria-hidden={!menuOpen || wide} inert={!menuOpen || wide} tabIndex={-1} aria-label="Close menu" onClick={() => setMenuOpen(false)} />
     <aside ref={menu} id="remote-menu" className="remote-menu" data-open={visible} inert={!visible} aria-hidden={!visible} role={!wide ? "dialog" : undefined} aria-modal={!wide ? true : undefined} aria-label="Desktop controls">
       <header><a href="/" className="remote-brand" aria-label="Ottoman home" onClick={event => { followAppLink(event); if (event.defaultPrevented) navigate("remote"); }}><OttomanWithLogo /></a><button aria-label="Close menu" onClick={() => wide ? setSidebarClosed(true) : setMenuOpen(false)}><X /></button></header>
@@ -126,12 +122,17 @@ export function RemotePage(props: {
         <button onClick={() => navigate("layouts")}><LayoutGrid />Display layouts<ChevronRight /></button>
         <button aria-label="Keyboard settings" onClick={() => navigate("settings")}><Settings />Settings<ChevronRight /></button>
         <button onClick={() => navigate("connection")}><Power />Connection & power<ChevronRight /></button>
+        {document.fullscreenEnabled && <button onClick={() => { setError(""); void (fullscreen ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => setError("Fullscreen could not open.")); }}>{fullscreen ? <Minimize /> : <Maximize />}{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>}
         <button onClick={() => void store.logout()}><LogOut />Log out</button>
       </nav>
       {(store.monitorsError || store.audioError) && <p className="remote-notice" role="alert">{store.monitorsError || store.audioError}</p>}
       <BuildVersions active={visible} agent={store.agentInfo?.version} />
     </aside>
     <div className="remote-content" inert={menuOpen && !wide ? true : undefined}>
+      <div className="remote-corner">
+        <button type="button" aria-label="Open menu" aria-expanded={visible} aria-controls="remote-menu" onClick={() => wide ? setSidebarClosed(value => !value) : setMenuOpen(value => !value)}><span className="remote-menu-icon" aria-hidden="true"><i /><i /><i /></span></button>
+        <span className="remote-connection" role="status" aria-label={connectionStatus} title={connectionStatus}><i data-connected={props.connected} aria-hidden="true" /></span>
+      </div>
       {error && <p role="alert" className="remote-notice">{error}</p>}
       <div className="remote-workspace" hidden={panel !== "remote"}><div className="remote-pad"><Trackpad {...props} inputEnabled={panel === "remote" && (!menuOpen || wide)} settings={settings} onVolumeStep={selected ? stepVolume : undefined} /></div></div>
       {panel === "settings" && <KeyboardSettingsPanel settings={settings} onSettingsChange={changeSettings} onBack={() => setPanel("remote")} />}

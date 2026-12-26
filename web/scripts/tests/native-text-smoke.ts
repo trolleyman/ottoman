@@ -4,6 +4,7 @@ import { chromium, webkit } from 'playwright';
 import { checkAddressBar, installTestFont } from './address-bar-checks';
 import { checkBurstyDesktop, checkDelayedTypingEcho } from './typing-race-checks';
 import { checkSelectionRaces } from './selection-race-checks';
+import { checkAppShell } from './app-shell-checks';
 import { checkKeyboardTouchDefaults } from './keyboard-touch-checks';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -163,6 +164,7 @@ try {
   await checkDelayedTypingEcho(browser, base);
   await checkBurstyDesktop(browser, base);
   await checkSelectionRaces(browser, base);
+  await checkAppShell(browser, base);
   if (browser.browserType().name() === 'chromium') {
     const insetPage = await browser.newPage({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     const emulation = await insetPage.context().newCDPSession(insetPage);
