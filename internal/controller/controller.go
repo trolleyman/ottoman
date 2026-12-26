@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,9 +39,7 @@ type Controller struct {
 	auth            *common.Authenticator
 	agentBase       *url.URL
 	alternateBase   *url.URL
-	routeMu         sync.Mutex
-	alternateOnline bool
-	nextProbe       time.Time
+	alternateOnline atomic.Bool // set by probeAlternate, read by every request
 	startTime       time.Time
 
 	mu      sync.RWMutex
@@ -95,28 +94,49 @@ func (c *Controller) agentWebSocketURL(path string) string {
 // A Windows session can forward its agent to an owner-only Unix socket on the Pi.
 const tunnelHost = "ottoman-agent.invalid"
 
-func (c *Controller) activeAgentBase() *url.URL {
-	if c.alternateBase != nil {
-		c.routeMu.Lock()
-		defer c.routeMu.Unlock()
-		if !time.Now().Before(c.nextProbe) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			health := c.alternateBase.JoinPath("health")
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, health.String(), nil)
-			c.alternateOnline = false
-			if err == nil {
-				resp, err := c.client.Do(req)
-				if err == nil {
-					c.alternateOnline = resp.StatusCode == http.StatusOK
-					resp.Body.Close()
-				}
+const (
+	alternateProbeInterval = 10 * time.Second
+	alternateProbeTimeout  = 2 * time.Second
+)
+
+// startAlternateProbe keeps alternateOnline current in the background. The OS
+// that isn't booted black-holes the probe for its whole timeout, so a request
+// must never wait on one: it held up nearly every reconnect of a woken phone.
+func (c *Controller) startAlternateProbe(ctx context.Context) {
+	if c.alternateBase == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(alternateProbeInterval)
+		defer ticker.Stop()
+		for {
+			c.probeAlternate(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
 			}
-			cancel()
-			c.nextProbe = time.Now().Add(10 * time.Second)
 		}
-		if c.alternateOnline {
-			return c.alternateBase
+	}()
+}
+
+func (c *Controller) probeAlternate(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, alternateProbeTimeout)
+	defer cancel()
+	online := false
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.alternateBase.JoinPath("health").String(), nil)
+	if err == nil {
+		if resp, err := c.client.Do(req); err == nil {
+			online = resp.StatusCode == http.StatusOK
+			resp.Body.Close()
 		}
+	}
+	c.alternateOnline.Store(online)
+}
+
+func (c *Controller) activeAgentBase() *url.URL {
+	if c.alternateBase != nil && c.alternateOnline.Load() {
+		return c.alternateBase
 	}
 	if c.config != nil && c.config.Agent.Socket != "" {
 		conn, err := net.DialTimeout("unix", c.config.Agent.Socket, time.Second)
@@ -825,6 +845,7 @@ func (c *Controller) Start() error {
 	// once the desktop is off. Stops when the controller shuts down.
 	syncCtx, cancelSync := context.WithCancel(context.Background())
 	defer cancelSync()
+	c.startAlternateProbe(syncCtx)
 	c.startTVSync(syncCtx)
 	c.startLayoutsSync(syncCtx)
 
