@@ -95,12 +95,12 @@ try {
   assert(layoutRow, "Layout label and dropdown must share one row");
   await page.getByLabel("Display layout", { exact: true }).selectOption("desk");
   assert(await fixture("context.value") === "Select and edit this text normally.q", "Layout selection must preserve the text field");
-  await page.getByRole("button", { name: "TV power", exact: true }).click();
+  await page.getByRole("switch", { name: "TV power", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('button[aria-label="TV power"]')?.getAttribute("aria-busy") === "false");
   assert((await fixture("powerWrites") as unknown[]).length === 1, "TV power must use the confirmed desktop control");
   await page.locator("#remote-menu").evaluate(element => element.scrollTop = 0);
   await page.screenshot({ path: `${out}/menu@2x.png` });
-  await page.getByRole("button", { name: "Computer power", exact: true }).click();
+  await page.getByRole("switch", { name: "Computer power", exact: true }).click();
   const powerPopup = page.getByRole("dialog").filter({ has: page.locator("#computer-power-title") });
   await powerPopup.waitFor();
   assert(computerActions.length === 0, "Opening power controls must never send a power command");
@@ -109,9 +109,11 @@ try {
   assert(computerActions.length === 0, "Cancelling must not send a power command");
   for (const [status, label, endpoint] of [["online", "Shut down", "/api/shutdown"], ["online", "Restart to Windows", "/api/boot"], ["offline", "Turn on", "/api/wake"]]) {
     await fixture(`setStatus("${status}")`);
-    await page.getByRole("button", { name: "Computer power", exact: true }).click();
-    await powerPopup.getByRole("button", { name: label, exact: true }).click();
+    await page.getByRole("switch", { name: "Computer power", exact: true }).click();
+    // Turning on acts at once; turning off opens the choices first.
+    if (status === "online") await powerPopup.getByRole("button", { name: label, exact: true }).click();
     await powerPopup.waitFor({ state: "hidden" });
+    for (let attempt = 0; !computerActions.at(-1)?.startsWith(endpoint + ":") && attempt < 50; attempt++) await page.waitForTimeout(10);
     assert(computerActions.at(-1)?.startsWith(endpoint + ":"), `${label} must send only its explicit power command`);
   }
   assert(computerActions.length === 3 && computerActions[1].includes('"target":"windows"'), "Each confirmed action must send once, and Windows restart must select Windows");
