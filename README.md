@@ -134,10 +134,10 @@ Hold **Q** for backtick in the British layout; symbol mode uses the same key pos
 
 The clipboard button beside **Fn** replaces the existing function row with three
 actions: **Paste image**, **Paste from phone**, and **Copy from PC**. Choosing an
-image uploads and pastes it immediately. Phone text uses browser clipboard access
-when permitted, with a manual paste field as fallback. PC text opens a selectable
-field with an explicit Copy action. Clipboard access requires a secure browser
-context; iPhone may require an additional tap or its native paste/copy menu.
+image uploads and pastes it immediately. **Paste from phone** and **Copy from PC**
+also finish in one tap, without showing the text; iPhone may ask you to confirm
+with its own Paste bubble. Clipboard access requires a secure browser context
+(HTTPS); without it, a manual text field opens instead.
 Sharing is on demand, with no background clipboard synchronization. Successful
 copy or paste returns to the keyboard and deselects Clipboard.
 
