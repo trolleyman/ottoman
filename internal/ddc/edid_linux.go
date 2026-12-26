@@ -167,6 +167,54 @@ func SysfsDisplays() []Display {
 	return displays
 }
 
+// Output is a connected display as the kernel's DRM sysfs sees it: its
+// connector, named the way GNOME Mutter names it, and its EDID identity.
+type Output struct {
+	Connector string
+	Display
+}
+
+// SysfsOutputs lists the connected DRM outputs that carry an EDID. It reads
+// only the kernel's cached state - no i2c traffic - so it is safe to call
+// before a display server is running, which is what it is for: matching a
+// configuration prepared in an earlier session to the connectors this boot.
+func SysfsOutputs() []Output {
+	var outputs []Output
+	for _, dir := range globQuiet("/sys/class/drm/card*-*") {
+		status, err := os.ReadFile(filepath.Join(dir, "status"))
+		if err != nil || strings.TrimSpace(string(status)) != "connected" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "edid"))
+		if err != nil {
+			continue
+		}
+		d, ok := parseEDID(raw)
+		if !ok {
+			continue
+		}
+		outputs = append(outputs, Output{Connector: MutterConnectorName(filepath.Base(dir)), Display: d})
+	}
+	return outputs
+}
+
+// MutterConnectorName converts a sysfs connector directory name
+// ("card1-HDMI-A-1") into the name Mutter gives the same connector
+// ("HDMI-1"). The kernel and Mutter number connectors identically; they differ
+// only in the card prefix and in calling HDMI type A plain "HDMI".
+func MutterConnectorName(sysfsName string) string {
+	name := sysfsName
+	if strings.HasPrefix(name, "card") {
+		if i := strings.IndexByte(name, '-'); i >= 0 {
+			name = name[i+1:]
+		}
+	}
+	if rest, ok := strings.CutPrefix(name, "HDMI-A-"); ok {
+		return "HDMI-" + rest
+	}
+	return name
+}
+
 // sysfsDDCBus returns the i2c bus a DRM connector exposes its DDC channel on,
 // or -1 when the driver doesn't publish one.
 func sysfsDDCBus(connectorDir string) int {

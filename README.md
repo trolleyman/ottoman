@@ -1,8 +1,9 @@
 # Ottoman
 
-Agent startup preserves the live display arrangement and its saved boot layout,
-including at the GDM login screen. Saved layouts are applied only on request;
-an unreachable TV does not trigger an automatic fallback. Layouts captured on
+The login screen picks the layout the machine comes up in from which screens
+are switched on (TV off: the monitors; only the TV on: the TV; both: all of
+them), and the session starts directly in that layout - it is decided once,
+not again after login. Layouts captured on
 Wayland use monitor identities to survive connector renumbering. On Xorg, stale
 or missing output names are rejected before any displays are disabled: recapture
 the layout in the current session. Failed switches show the server's error

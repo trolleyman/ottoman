@@ -131,8 +131,13 @@ func writeMonitorsXML(enabled []persistLogicalMonitor, connected []mutterMonitor
 		}
 	}
 
-	newBlock := buildConfigurationXML(enabled, disabled)
+	return writeMonitorsXMLBlock(buildConfigurationXML(enabled, disabled), currentEDIDs)
+}
 
+// writeMonitorsXMLBlock makes newBlock the configuration for the monitors in
+// currentEDIDs (by specEDIDKey), keeping every block that describes a
+// different set of monitors.
+func writeMonitorsXMLBlock(newBlock string, currentEDIDs map[string]bool) error {
 	path, err := monitorsXMLPath()
 	if err != nil {
 		return err

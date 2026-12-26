@@ -54,6 +54,22 @@ RestartSec=5
 WantedBy=graphical-session.target
 `
 
+// linuxSessionPrepService runs `agent prepare-session` before GNOME Shell
+// starts (graphical-session-pre.target is ordered before the shell), so the
+// session's display server comes up in the layout the login screen chose.
+const linuxSessionPrepService = `[Unit]
+Description=Ottoman: start the session in the login screen's display layout
+Before=graphical-session-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=%s agent prepare-session
+TimeoutStartSec=10
+
+[Install]
+WantedBy=graphical-session-pre.target
+`
+
 // InstallService installs the appropriate service for the current platform
 func InstallService() error {
 	switch runtime.GOOS {
@@ -97,8 +113,17 @@ func installLinuxService() error {
 		return errors.Wrap(err, "failed to write service file")
 	}
 
+	prepPath := filepath.Join(serviceDir, "ottoman-session-prep.service")
+	if err := os.WriteFile(prepPath, []byte(fmt.Sprintf(linuxSessionPrepService, binPath)), 0644); err != nil {
+		return errors.Wrap(err, "failed to write session prep service file")
+	}
+
 	// Reload and enable
 	if err := common.RunCmd("systemctl", "--user", "daemon-reload"); err != nil {
+		return err
+	}
+
+	if err := common.RunCmd("systemctl", "--user", "enable", "ottoman-session-prep"); err != nil {
 		return err
 	}
 
@@ -337,10 +362,12 @@ func uninstallLinuxService() error {
 	// Stop and disable
 	common.RunCmdSilent("systemctl", "--user", "stop", "ottoman-agent")
 	common.RunCmdSilent("systemctl", "--user", "disable", "ottoman-agent")
+	common.RunCmdSilent("systemctl", "--user", "disable", "ottoman-session-prep")
 
-	// Remove service file
+	// Remove service files
 	servicePath := filepath.Join(home, ".config/systemd/user/ottoman-agent.service")
 	os.Remove(servicePath)
+	os.Remove(filepath.Join(home, ".config/systemd/user/ottoman-session-prep.service"))
 
 	// Reload
 	common.RunCmdSilent("systemctl", "--user", "daemon-reload")

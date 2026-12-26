@@ -57,6 +57,12 @@ func (m *Manager) conn(edid string) (store.TVConn, bool) {
 	return *e.TV, true
 }
 
+// Host returns the network address of a TV-backed monitor, if it has one.
+func (m *Manager) Host(edid string) (string, bool) {
+	conn, ok := m.conn(edid)
+	return conn.Host, ok
+}
+
 // controller returns the controller for a TV-backed monitor, creating it on
 // first use. Fails if the monitor isn't a configured network TV.
 func (m *Manager) controller(edid string) (*Controller, error) {

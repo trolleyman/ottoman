@@ -45,7 +45,15 @@ const (
 	// copy; a one-time `host-setup --greeter` re-run migrates away from it.
 	legacyGreeterBin = "/usr/local/bin/ottoman"
 	greeterDesktop   = "/usr/share/gdm/greeter/autostart/ottoman-greeter.desktop"
+	// greeterTmpfiles creates loginScreenStateDir on every boot: where the
+	// login-screen agent (gdm) leaves its layout decision for the user's
+	// session to read. Owned by gdm, readable by the user's group only.
+	greeterTmpfiles = "/etc/tmpfiles.d/ottoman.conf"
 )
+
+func greeterTmpfilesContent(group string) string {
+	return fmt.Sprintf("d %s 2750 gdm %s -\n", loginScreenStateDir, group)
+}
 
 // greeterDesktopContent is the greeter autostart entry. Exec overrides
 // HOME/XDG so the agent reads the gdm-readable copy under greeterRoot.
@@ -141,12 +149,26 @@ func installGreeter(username string) (bool, error) {
 		fmt.Printf("  removed legacy %s\n", legacyGreeterBin)
 	}
 
+	// Hand-off dir for the login screen's layout decision, created now and on
+	// every boot.
+	g, err := user.LookupGroupId(u.Gid)
+	if err != nil {
+		return false, errors.Wrapf(err, "no primary group for %q", username)
+	}
+	tmpfilesChanged, err := writeFileIfChanged(greeterTmpfiles, []byte(greeterTmpfilesContent(g.Name)), 0644)
+	if err != nil {
+		return false, err
+	}
+	if err := run("systemd-tmpfiles", "--create", greeterTmpfiles); err != nil {
+		return false, errors.Wrap(err, "failed to create the login-screen state dir")
+	}
+
 	// Greeter autostart entry.
 	changed, err := writeFileIfChanged(greeterDesktop, []byte(greeterDesktopContent()), 0644)
 	if err != nil {
 		return false, err
 	}
-	return changed, nil
+	return changed || tmpfilesChanged, nil
 }
 
 // copyTreeInto copies the contents of src into dst (best-effort; a missing src
@@ -268,6 +290,15 @@ func applyHostSetup(username string, greeter bool) error {
 		return err
 	} else if added {
 		changed, relogin = true, true
+	}
+	// The login screen checks whether the monitors are switched on over DDC/CI
+	// when it picks the layout to come up in.
+	if greeter || fileExists(greeterDesktop) {
+		if added, err := ensureUserInGroup("gdm", "i2c"); err != nil {
+			return err
+		} else if added {
+			changed, relogin = true, true
+		}
 	}
 
 	// --- GRUB one-shot reboot (remote OS selection) ---
@@ -490,7 +521,11 @@ func checkLinuxHostSetup(username string) []hostCheck {
 		{"grub-reboot sudoers rule", "remote 'boot into Windows'", fileExists(grubSudoers)},
 	}
 	if fileExists(greeterDesktop) {
-		checks = append(checks, hostCheck{"GDM uinput group", "login-screen keyboard/trackpad (reboot after setup)", userGroups("gdm")[uinputGroup]})
+		gdmGroups := userGroups("gdm")
+		checks = append(checks,
+			hostCheck{"GDM uinput group", "login-screen keyboard/trackpad (reboot after setup)", gdmGroups[uinputGroup]},
+			hostCheck{"GDM i2c group + layout hand-off dir", "login screen picks the startup layout from which screens are on", gdmGroups["i2c"] && fileExists(greeterTmpfiles)},
+		)
 	}
 	return checks
 }

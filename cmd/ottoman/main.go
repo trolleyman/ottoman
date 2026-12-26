@@ -168,6 +168,19 @@ var agentRunCmd = &cobra.Command{
 	},
 }
 
+var agentPrepareSessionCmd = &cobra.Command{
+	Use:   "prepare-session",
+	Short: "Start the next session in the layout chosen at the login screen (runs before GNOME Shell)",
+	Long: `prepare-session installs the layout the login-screen agent chose as the
+session's display configuration, so the session comes up in it instead of
+switching after login. It is run by ottoman-session-prep.service, which
+'agent install' sets up. It never fails the login: anything it can't do is
+logged and left to the session agent.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return agent.PrepareSession()
+	},
+}
+
 var agentInstallCmd = &cobra.Command{
 	Use:   "install",
 	Short: "Install autostart service (systemd on Linux, startup script on Windows)",
@@ -992,6 +1005,7 @@ func init() {
 	agentCmd.AddCommand(layoutCmd)
 	agentCmd.AddCommand(monitorCmd)
 	agentCmd.AddCommand(agentInstallCmd)
+	agentCmd.AddCommand(agentPrepareSessionCmd)
 	agentCmd.AddCommand(agentUninstallCmd)
 	agentHostSetupCmd.Flags().StringVar(&hostSetupUser, "user", "", "user to grant access to (default: invoking user)")
 	agentHostSetupCmd.Flags().BoolVar(&hostSetupGreeter, "greeter", false, "also install the GDM login-screen agent with keyboard/trackpad control")

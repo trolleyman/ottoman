@@ -175,11 +175,9 @@ greeter binary copy, and its inode watcher re-execs updated copies without
 restarting GDM. GNOME's lock screen uses the normal session agent. The login screen runs on X11 (xrandr, NVIDIA
 connector names like `HDMI-0`) while layouts are captured under Wayland/Mutter
 (`HDMI-1`), so the xrandr backend reads each output's EDID (`xrandr --props`)
-and resolves layout monitors by display identity, never by port alone. On
-startup the greeter adopts the session's arrangement (resolution, refresh,
-position, primary) for the displays that are already lit - only a saved layout
-whose monitor set equals the lit set qualifies, so it never turns a display on
-or off. Accessible-text discovery (`internal/textcontext`) prunes inactive
+and resolves layout monitors by display identity, never by port alone. The
+greeter also picks the layout the machine comes up in (see "Startup layout"
+below). Accessible-text discovery (`internal/textcontext`) prunes inactive
 top-level windows: gnome-shell is the compositor, and walking its ~2000 nodes
 every second hitched the cursor. It
 reads a gdm-readable copy of config + layouts under `/var/lib/ottoman/greeter`
@@ -199,10 +197,28 @@ normally but never becomes the boot configuration, and `ReconcileBootConfig` at
 startup repairs a file written before that rule existed. Dropping the TV
 renormalises the survivors (origin back to 0,0, primary promoted), and a layout
 whose only screen is the TV leaves the previous boot configuration alone rather
-than persisting an empty one. `correctStartupDisplay` stays as the safety net,
-but it is conditional - `offScreenTVs` only probes TV-backed monitors the
-display actually came up *on* - so with the TV out of the boot configuration it
-almost never runs, and a normal boot costs no network probe.
+than persisting an empty one.
+
+**Startup layout** (`internal/agent/startup_layout.go`): decided **once, at the
+login screen**, from which screens are switched on - TV off -> the monitors
+(Normal), TV on and monitors off -> the TV alone, both -> all of them (With
+TV), each resolved to the saved layout using exactly that monitor set. The
+greeter probes the TV over the network (TCP connect, then the webOS power
+state; it waits for the network only when there is no route at all) in
+parallel with DDC/CI reads of the monitors (an off monitor stops answering;
+needs gdm in the `i2c` group, else connected counts as on), and applies
+nothing when the screen is already right. It hands the choice to the session
+in `/run/ottoman/login-screen-layout.json` (per-boot tmpfs dir, created by
+`host-setup --greeter` via `/etc/tmpfiles.d/ottoman.conf`). The session does
+not decide again: `ottoman-session-prep.service` (user unit, before
+`graphical-session-pre.target`, so before GNOME Shell) runs `agent
+prepare-session`, which installs that layout into `monitors.xml` - rendered
+ahead of time by the session agent into `prepared-boot-configs.json` and
+matched to this boot's connectors via sysfs - so the session comes up in it
+with no second switch. The session agent then only confirms it (switching
+only if prep couldn't), reconciles the TV back out of `monitors.xml` (restoring
+the pre-prep file for a TV-only login), and treats the controller's re-sent
+"on wake" layout as a no-op when it's the one just inherited.
 
 **Choosing a layout for a machine that is off** (`internal/controller/pending.go`):
 the desktop can't be told anything while it's asleep, so the controller holds

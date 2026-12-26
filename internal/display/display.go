@@ -75,6 +75,57 @@ type BootConfigManager interface {
 	ReconcileBootConfig() error
 }
 
+// PreparedBootConfig is one layout rendered as the display server's boot
+// configuration ahead of time, by a session that can ask the display server
+// for modes and scales. It is installed later, before the next session's
+// display server starts (see InstallPreparedBootConfig), so a session can come
+// up directly in a layout chosen at the login screen instead of starting in
+// the old one and switching.
+//
+// Monitors are identified by EDID identity, not connector: connectors can be
+// renumbered between boots, so they are resolved against the hardware at
+// install time.
+type PreparedBootConfig struct {
+	// Fractional is whether the layout needs GNOME's fractional-scaling
+	// feature, which also decides the coordinate space X/Y are in.
+	Fractional bool              `json:"fractional"`
+	Monitors   []PreparedMonitor `json:"monitors"`
+	// Disabled lists the connected monitors the layout leaves off.
+	Disabled []string `json:"disabled,omitempty"`
+}
+
+// PreparedMonitor is one enabled monitor of a PreparedBootConfig, with its
+// position already in the display server's coordinate space.
+type PreparedMonitor struct {
+	Edid    string  `json:"edid"`
+	X       int32   `json:"x"`
+	Y       int32   `json:"y"`
+	Width   int32   `json:"width"`
+	Height  int32   `json:"height"`
+	Rate    float64 `json:"rate"`
+	Scale   float64 `json:"scale"`
+	Primary bool    `json:"primary,omitempty"`
+}
+
+// BootConfigPreparer is implemented by display backends that can render
+// layouts as boot configurations without applying them.
+type BootConfigPreparer interface {
+	// PrepareBootConfigs renders every layout whose monitors are all
+	// connected; the rest are left out of the result.
+	PrepareBootConfigs(layouts []api.Layout) (map[string]PreparedBootConfig, error)
+}
+
+// ResolveIdentity returns the identity in known that names the same physical
+// display as id (see matchIdentity), or id itself when none does. A TV reports
+// a different product name in standby than when on, so an identity read at the
+// login screen has to be resolved before it can be compared with saved ones.
+func ResolveIdentity(id string, known []string) string {
+	if i, ok := matchIdentity(id, known); ok {
+		return known[i]
+	}
+	return id
+}
+
 // VerifyingManager is implemented by display backends that can confirm what
 // actually happened to the display after an apply, rather than just reporting
 // that the request was accepted.

@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -53,6 +54,15 @@ type Agent struct {
 	startTime     time.Time
 	currentLayout string
 	greeter       bool
+
+	// explicitSwitch is set once any layout switch is requested, so the
+	// startup decision never overrides one (see startup_layout.go).
+	explicitSwitch atomic.Bool
+	// carried is the layout the session inherited from the login screen, and
+	// when; see alreadyCarried.
+	carriedMu sync.Mutex
+	carried   string
+	carriedAt time.Time
 }
 
 // Ensure Agent implements StrictServerInterface
@@ -425,6 +435,15 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 	}
 
 	layout := layouts[0]
+	a.explicitSwitch.Store(true)
+
+	// The session just came up in this layout from the login screen; the
+	// controller re-sending a queued layout shouldn't blink the screens.
+	if !a.greeter && a.alreadyCarried(layout.Id) {
+		msg := fmt.Sprintf("Already in layout: %s", layoutName)
+		a.currentLayout = layoutName
+		return api.SwitchLayout200JSONResponse{Success: true, CurrentLayout: layoutName, Message: &msg}, nil
+	}
 
 	// Prefer a backend that verifies the result: a display server accepting the
 	// configuration is not proof it stuck, so reporting a bare success can be
@@ -450,6 +469,10 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 
 	a.currentLayout = layoutName
 	a.recordCurrentLayout(layout.Id)
+	if a.greeter {
+		// The login screen is where the session will start, whoever chose it.
+		writeLoginScreenChoice(layout.Id)
+	}
 
 	msg := result.Detail
 	if msg == "" {
@@ -1103,14 +1126,18 @@ func (a *Agent) Start() error {
 		}
 	}()
 
-	// Preserve both the live layout and the display server's saved boot layout.
-	// A saved choice or an unreachable TV is not permission to change either.
-	// The login screen may only adopt the desktop's resolution and arrangement
-	// for the displays that are already lit (see matchSessionArrangement).
+	// The layout the machine comes up in is decided once, at the login screen,
+	// from which screens are switched on; the session inherits it rather than
+	// deciding again (see startup_layout.go). The session then keeps the TV out
+	// of the persisted boot configuration - the login screen's choice was for
+	// this boot only - and prepares the layouts for the next login.
 	if a.greeter {
+		go a.chooseLoginScreenLayout()
+	} else {
 		go func() {
-			time.Sleep(greeterSettle)
-			a.matchSessionArrangement()
+			a.takeUpLoginScreenLayout()
+			a.reconcileBootConfig()
+			a.prepareBootConfigs()
 		}()
 	}
 
@@ -1214,6 +1241,7 @@ func (a *Agent) saveLayouts() error {
 		return err
 	}
 	a.mirrorToGreeter()
+	go a.prepareBootConfigs()
 	return nil
 }
 
