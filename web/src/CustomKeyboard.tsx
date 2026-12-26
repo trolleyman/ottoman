@@ -35,7 +35,7 @@ import { CaretText } from "./CaretText";
 import { useSwipeTyping } from "./useSwipeTyping";
 const EmojiPicker = lazy(() => import("./EmojiPicker").then((module) => ({ default: module.EmojiPicker })));
 import { loadRecentEmoji, savePreference } from "./preferences";
-import { ActionKey, KeyPreview, WindowsIcon, ModifierButton, Key, UtilityKey, NavigationKey } from "./KeyboardKeys";
+import { ActionKey, KeyPreview, WindowsIcon, ModifierButton, Key, UtilityKey, NavigationKey, type HeldTaps } from "./KeyboardKeys";
 import { haptic } from "./keyboardHaptics";
 import { ClipboardActions } from "./ClipboardActions";
 
@@ -73,7 +73,8 @@ function KeyboardSession({
   textContext: number;
   settings: KeyboardSettings;
   onText: (text: string, shifted?: boolean, suggested?: boolean) => void;
-  onReplaceText: (previous: string, next: string, suggested?: boolean) => void;
+  /** Returns false, changing nothing, if the text is no longer `previous`. */
+  onReplaceText: (previous: string, next: string, suggested?: boolean) => boolean;
   onBackspace: () => void;
   onEnter: (shifted: boolean) => void;
   onTab: () => void;
@@ -121,6 +122,13 @@ function KeyboardSession({
     };
   }, []);
   const [backspaceHeld, setBackspaceHeld] = useState(false);
+  const [heldTaps] = useState<HeldTaps>(() => new Map());
+  // Another finger landed (see HeldTaps).
+  const typeHeldTaps = (event: React.PointerEvent) => {
+    if (heldTaps.has(event.pointerId)) return;
+    swipe.interrupt();
+    for (const typeNow of [...heldTaps.values()]) typeNow();
+  };
   const spaceHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spaceHeld = useRef(false);
   const spaceLast = useRef({ x: 0, y: 0 });
@@ -193,7 +201,8 @@ function KeyboardSession({
     const next = shifted ? value.toUpperCase() : value;
     if (settings.autocorrect && !sensitiveInput && !modifiers.some(modifier => modifier !== Modifier.SHIFT) && /^[\s.,!?;:]$/.test(next) && currentWord) {
       const corrected = corrector.current?.(currentWord) ?? currentWord;
-      if (corrected !== currentWord) { onReplaceText(currentWord, corrected + next); return; }
+      // If the word moved on since this render, still type the separator.
+      if (corrected !== currentWord && onReplaceText(currentWord, corrected + next)) return;
     }
     onText(next, shifted);
   };
@@ -236,8 +245,10 @@ function KeyboardSession({
     if (spaceHoldTimer.current) clearTimeout(spaceHoldTimer.current);
     spaceHeld.current = false;
     spaceLast.current = { x: event.clientX, y: event.clientY };
+    heldTaps.set(event.pointerId, () => endSpace(event.pointerId));
     spaceHoldTimer.current = setTimeout(() => {
       spaceHeld.current = true;
+      heldTaps.delete(event.pointerId); // a cursor drag, not a tap
       setSpaceContext(textBeforeCursor);
       setSpaceNavigating(true);
       onCursorDrag("start", spaceLast.current.x, spaceLast.current.y);
@@ -273,7 +284,10 @@ function KeyboardSession({
     }
   };
 
-  const endSpace = () => {
+  const endSpace = (id: number) => {
+    // Already typed when another finger landed.
+    if (!spaceHeld.current && !heldTaps.has(id)) return;
+    heldTaps.delete(id);
     if (spaceHoldTimer.current) clearTimeout(spaceHoldTimer.current);
     spaceHoldTimer.current = null;
     if (!spaceHeld.current) {
@@ -285,7 +299,8 @@ function KeyboardSession({
     setSpaceNavigating(false);
   };
 
-  const cancelSpace = () => {
+  const cancelSpace = (id: number) => {
+    heldTaps.delete(id);
     if (spaceHoldTimer.current) clearTimeout(spaceHoldTimer.current);
     spaceHoldTimer.current = null;
     if (spaceHeld.current) onCursorDrag("end", 0, 0);
@@ -366,7 +381,7 @@ function KeyboardSession({
 
   // The remote page owns its safe-area inset; a floating keyboard owns its own.
   return (
-    <div ref={keyboardTouchRef} inert={!connected ? true : undefined} data-disconnected={!connected || undefined} data-taller-keys={settings.tallerKeys || undefined} data-keyboard-theme={settings.keyboardTheme === "system" ? (systemDark ? "dark" : "light") : settings.keyboardTheme} className={`custom-keyboard-shell z-50 border-white/10 bg-zinc-950/98 backdrop-blur-xl ${docked ? "relative shrink-0 rounded-2xl border pb-2 remote-keyboard" : "pb-[max(8px,env(safe-area-inset-bottom))] fixed inset-x-0 bottom-0 border-t shadow-[0_-16px_40px_rgba(0,0,0,.5)] md:absolute md:inset-x-auto md:bottom-auto md:left-0 md:top-full md:mt-2 md:w-[min(680px,calc(100vw-3rem))] md:rounded-xl md:border"}`}>
+    <div ref={keyboardTouchRef} onPointerDownCapture={typeHeldTaps} inert={!connected ? true : undefined} data-disconnected={!connected || undefined} data-taller-keys={settings.tallerKeys || undefined} data-keyboard-theme={settings.keyboardTheme === "system" ? (systemDark ? "dark" : "light") : settings.keyboardTheme} className={`custom-keyboard-shell z-50 border-white/10 bg-zinc-950/98 backdrop-blur-xl ${docked ? "relative shrink-0 rounded-2xl border pb-2 remote-keyboard" : "pb-[max(8px,env(safe-area-inset-bottom))] fixed inset-x-0 bottom-0 border-t shadow-[0_-16px_40px_rgba(0,0,0,.5)] md:absolute md:inset-x-auto md:bottom-auto md:left-0 md:top-full md:mt-2 md:w-[min(680px,calc(100vw-3rem))] md:rounded-xl md:border"}`}>
       {settings.suggestionsAboveControls && <div className="mx-auto max-w-3xl px-2 pt-1.5">{suggestionBar}</div>}
       <div className="mx-auto flex max-w-3xl items-center gap-1 px-2 pt-1.5 pb-0.5" aria-label="Keyboard controls">
         <ModifierButton
@@ -458,8 +473,9 @@ function KeyboardSession({
                   className="keyboard-suggestion flex w-9 shrink-0 items-center justify-center rounded-md border border-white/5 bg-white/[0.02] text-lg text-zinc-200 hover:bg-white/5">{symbol}</ActionKey>)}
                 {searchResults.length === 0 && <span role="status" className="flex flex-1 items-center justify-center text-xs text-zinc-500">No matches</span>}
               </div> : <div className="flex min-h-0 flex-1">
-                {numberRow.map((definition) => (
-                  <Key key={definition.key} definition={mode === "symbols" ? { key: definition.alt! } : shift !== "off" ? { key: definition.alt!, alt: definition.key } : definition} settings={settings} onType={type} />
+                {numberRow.map((definition, column) => (
+                  // Keyed by place: Shift swaps the symbols, and remounting would drop a held key.
+                  <Key key={column} heldTaps={heldTaps} definition={mode === "symbols" ? { key: definition.alt! } : shift !== "off" ? { key: definition.alt!, alt: definition.key } : definition} settings={settings} onType={type} />
                 ))}
               </div>
             )}
@@ -490,6 +506,7 @@ function KeyboardSession({
                     onType={type}
                     swipeActive={swipe.active}
                     suppressTap={swipe.suppressTap}
+                    heldTaps={heldTaps}
                   />
                 ) : <div key={`empty-${column}`} aria-hidden="true" className="custom-keyboard-key min-w-0 flex-1" />)}
                 {index === 2 && (
@@ -554,8 +571,8 @@ function KeyboardSession({
             aria-label="Space. Hold and drag to move the cursor"
             onPointerDown={beginSpace}
             onPointerMove={moveSpace}
-            onPointerUp={endSpace}
-            onPointerCancel={cancelSpace}
+            onPointerUp={(event) => endSpace(event.pointerId)}
+            onPointerCancel={(event) => cancelSpace(event.pointerId)}
             onContextMenu={(event) => event.preventDefault()}
             className={`keyboard-cell custom-keyboard-key flex-[4] touch-none select-none rounded-md border text-sm shadow-[0_1px_0_rgba(0,0,0,.7),0_2px_3px_rgba(0,0,0,.35)] ${
               spaceNavigating

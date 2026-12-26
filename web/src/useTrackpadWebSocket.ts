@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { flushSync } from "react-dom";
 import type { TrackpadMessage, TrackpadMessageTextContext } from "./api";
 import { createTrackpadConnection, type ConnectionState } from "./trackpadConnection";
 
@@ -21,7 +22,10 @@ export function useTrackpadWebSocket(authed: boolean, refreshKey: number) {
       },
       (message) => {
         if (message.type === "textcontext") {
-          setTextContext(message);
+          // Commit each one on its own. Messages that arrive together would be
+          // batched into the last, losing the acknowledgment of a typed letter -
+          // and with it every letter queued behind.
+          flushSync(() => setTextContext(message));
         } else if (message.type === "mousepositionupdate") {
           setCursorSupported(true);
           setCursorPos({ x: message.x ?? 0, y: message.y ?? 0 });
@@ -59,7 +63,7 @@ export function useTrackpadWebSocket(authed: boolean, refreshKey: number) {
   useEffect(() => {
     if (!authed) return;
     let frame = 0, last = performance.now(), touching = 0;
-    const down = (e: TouchEvent) => { touching = e.touches.length; };
+    const down = (e: TouchEvent) => { touching = e.touches?.length ?? 0; };
     document.addEventListener("touchstart", down, { passive: true, capture: true });
     document.addEventListener("touchend", down, { passive: true, capture: true });
     document.addEventListener("touchcancel", down, { passive: true, capture: true });

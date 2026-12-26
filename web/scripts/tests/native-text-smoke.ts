@@ -2,7 +2,7 @@ import { openSettings } from "./settings-helpers";
 // Run from web after `bun run build`, with a project-local Playwright Chromium.
 import { chromium, webkit } from 'playwright';
 import { checkAddressBar, installTestFont } from './address-bar-checks';
-import { checkDelayedTypingEcho } from './typing-race-checks';
+import { checkBurstyDesktop, checkDelayedTypingEcho } from './typing-race-checks';
 import { checkKeyboardTouchDefaults } from './keyboard-touch-checks';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -160,6 +160,7 @@ try {
   if (errors.length) throw Error(errors.join('\n'));
   await checkAddressBar(browser, base);
   await checkDelayedTypingEcho(browser, base);
+  await checkBurstyDesktop(browser, base);
   if (browser.browserType().name() === 'chromium') {
     const insetPage = await browser.newPage({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     const emulation = await insetPage.context().newCDPSession(insetPage);

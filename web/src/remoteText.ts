@@ -83,6 +83,9 @@ export class RemoteText {
     }, LOCAL_HOLD_MS);
   }
 
+  /** Stop holding: a key with an effect the phone can't predict was sent. */
+  releaseLocal() { this.local = null; }
+
   /** Whether a keystroke-driven change is still being held. */
   get holding() { return this.local !== null; }
 

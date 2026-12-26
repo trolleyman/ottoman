@@ -1,3 +1,4 @@
+import { checkFastTyping } from "./fast-typing-checks";
 import { openSettings } from "./settings-helpers";
 import { checkTerminalPreview } from "./terminal-preview-checks";
 import { checkImagePaste } from "./image-paste-checks";
@@ -62,6 +63,8 @@ try {
   await emojiSetting.click();
   await page.getByRole("button", { name: "Back to keyboard", exact: true }).click();
   assert(await page.getByRole("button", { name: "Emoji", exact: true }).count() === 0, "Disabling the preference must hide only the main-page emoji button");
+  await checkFastTyping(page);
+  await page.evaluate("window.fixture.configure({})");
   await checkImagePaste(page);
   await checkEnter(page);
   await checkModifierRelease(page);

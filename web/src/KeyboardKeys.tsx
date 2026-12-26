@@ -91,6 +91,11 @@ export function ModifierButton({ modifier, label, text, selected, locked = false
   </button>;
 }
 
+/** Taps still being held, by pointer, each with how to type it now. A key
+ *  types when it lifts, but thumbs overlap when typing fast: the next finger
+ *  landing types whatever is still down first, so letters keep press order. */
+export type HeldTaps = Map<number, () => void>;
+
 export function Key({
   definition,
   label,
@@ -98,6 +103,7 @@ export function Key({
   onType,
   swipeActive = false,
   suppressTap,
+  heldTaps,
   weight = 1,
 }: {
   definition: KeyDefinition;
@@ -107,6 +113,7 @@ export function Key({
   onType: (value: string, wasLongPress: boolean) => void;
   swipeActive?: boolean;
   suppressTap?: (pointerId: number) => boolean;
+  heldTaps: HeldTaps;
 }) {
   // Pointer ownership is synchronous. React state is only for painting the
   // preview: a fast down/up pair can complete before the next render.
@@ -115,12 +122,14 @@ export function Key({
   const [alternate, setAlternate] = useState(false);
   useEffect(() => {
     const active = pointers.current;
-    return () => { for (const pointer of active.values()) if (pointer.timer) clearTimeout(pointer.timer); };
-  }, []);
+    return () => { for (const [id, pointer] of active) { if (pointer.timer) clearTimeout(pointer.timer); heldTaps.delete(id); } };
+  }, [heldTaps]);
+  const typeKey = useRef<(id: number) => void>(() => {});
   const cancel = (id: number) => {
     const pointer = pointers.current.get(id);
     if (pointer?.timer) clearTimeout(pointer.timer);
     pointers.current.delete(id);
+    heldTaps.delete(id);
     setPressed(pointers.current.size > 0);
     setAlternate(false);
   };
@@ -130,6 +139,7 @@ export function Key({
     event.currentTarget.setPointerCapture(event.pointerId);
     const pointer = { held: false, timer: null as ReturnType<typeof setTimeout> | null };
     pointers.current.set(event.pointerId, pointer);
+    heldTaps.set(event.pointerId, () => typeKey.current(event.pointerId));
     setPressed(true);
     setAlternate(false);
     haptic(settings.haptics);
@@ -145,14 +155,15 @@ export function Key({
       if (pointer.timer) clearTimeout(pointer.timer);
     }
   }, [swipeActive]);
-  const finish = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const pointer = pointers.current.get(event.pointerId);
+  const finish = (id: number) => {
+    const pointer = pointers.current.get(id);
     if (!pointer) return;
-    if (!suppressTap?.(event.pointerId)) {
+    if (!suppressTap?.(id)) {
       onType(pointer.held && definition.alt ? definition.alt : definition.key, pointer.held);
     }
-    cancel(event.pointerId);
+    cancel(id);
   };
+  useEffect(() => { typeKey.current = finish; });
   const scale = adaptiveKeyScale(weight);
   const displayed = alternate ? definition.alt : label ?? definition.key;
 
@@ -166,7 +177,7 @@ export function Key({
       data-key-scale={scale}
       aria-label={definition.alt ? `${definition.key}, hold for ${definition.alt}` : definition.key}
       onPointerDown={start}
-      onPointerUp={finish}
+      onPointerUp={(event) => finish(event.pointerId)}
       onPointerCancel={(event) => cancel(event.pointerId)}
       onLostPointerCapture={(event) => cancel(event.pointerId)}
       onClick={(event) => {

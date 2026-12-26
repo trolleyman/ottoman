@@ -51,6 +51,7 @@ export function Fixture() {
   const [connected, setConnected] = useState(true);
   const [context, setContext] = useState(initial);
   const send = React.useCallback((message: TrackpadMessage) => {
+    if ((message.type as string) === "debug") return; // diagnostics, not input
     log.current.push(message);
     if (message.type !== "textedit") {
       if (message.type === "text" || (message.type === "keydown" && ["ArrowLeft", "ArrowRight", "Backspace"].includes(message.key))) {

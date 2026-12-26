@@ -534,7 +534,9 @@ function TouchArea({
     const chars = Array.from(view.value);
     const value = chars.slice(0, start - view.windowStart).join("") + text + chars.slice(end - view.windowStart).join("");
     const caret = start + characterCount(text);
-    remoteModel.current!.view = { ...view, value, selectionStart: caret, selectionEnd: caret };
+    // Hold it while the keys play out: the desktop echoes each letter late,
+    // and showing those echoes took back letters typed since.
+    remoteModel.current!.expectLocal({ ...view, value, selectionStart: caret, selectionEnd: caret });
     setRemote(remoteModel.current!.view);
   }, []);
 
@@ -542,6 +544,7 @@ function TouchArea({
     inputRef.current?.focus({ preventScroll: true });
     const modifiers = modifierState.current.active;
     if (modifiers.some(modifier => modifier !== Modifier.SHIFT) && characterCount(value) === 1) {
+      remoteModel.current!.releaseLocal();
       sendKeyPress(value.toLocaleLowerCase(), combineModifiers(modifiers, shifted ? [Modifier.SHIFT] : []));
       return;
     }
@@ -647,6 +650,7 @@ function TouchArea({
     }
     navigationAnchor.current = null;
     navigationX.current = undefined;
+    remoteModel.current!.releaseLocal();
     sendKeyPress(key, modifiers);
     if (!view?.available) dismissDraft();
     showDraftIndicator();
@@ -1403,7 +1407,7 @@ function TouchArea({
             const position = view?.available ? view.selectionStart : remoteCursor.current;
             const value = view?.available ? view.value : draftRef.current;
             const beforeCaret = Array.from(value).slice(0, position - (view?.available ? view.windowStart : 0)).join("");
-            if (!beforeCaret.endsWith(previous) || (view?.available && view.selectionStart !== view.selectionEnd)) return;
+            if (!beforeCaret.endsWith(previous) || (view?.available && view.selectionStart !== view.selectionEnd)) return false;
             if (!replaceRemote(position - characterCount(previous), position, next)) {
               if (!view?.available) editFallback(position - characterCount(previous), position, next);
               else { for (let i = 0; i < characterCount(previous); i++) sendKeyPress("Backspace"); send({ type: "text", text: next }); updateNativePreview(position - characterCount(previous), position, next); }
@@ -1412,6 +1416,7 @@ function TouchArea({
             typingMemory.current.space = suggested ? position - characterCount(previous) + characterCount(next) : null;
             typingMemory.current.suppress = false;
             consumeModifiers();
+            return true;
           }}
           onBackspace={backspace}
           onEnter={(shifted) => {
@@ -1421,11 +1426,13 @@ function TouchArea({
               activeModifiers,
               shifted ? [Modifier.SHIFT] : [],
             );
+            remoteModel.current!.releaseLocal();
             sendKeyPress("Enter", modifiers);
             dismissDraft();
           }}
-          onTab={() => { dismissDraft(); sendKeyPress("Tab", activeModifiers); }}
+          onTab={() => { remoteModel.current!.releaseLocal(); dismissDraft(); sendKeyPress("Tab", activeModifiers); }}
           onPaste={() => {
+            remoteModel.current!.releaseLocal();
             dismissDraft();
             modifierState.current = new KeyboardModifiers(); syncModifiers();
             const modifier = remoteOS === "darwin" ? Modifier.META : Modifier.CTRL;
