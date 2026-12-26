@@ -224,6 +224,7 @@ function MonitorSettingsEditor({ monitor, onClose }: { monitor: Monitor; onClose
 function TVPairPill({ monitor }: { monitor: Monitor }) {
   const tv = monitor.tv_state;
   const pairMonitor = useStore((s) => s.pairMonitor);
+  if (!tv) return null; // not heard from yet
   if (tv?.pairing) {
     return (
       <span className="text-xs font-medium bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded-full">
@@ -304,7 +305,7 @@ function MonitorCard({ monitor }: { monitor: Monitor }) {
               <Settings className="h-4 w-4" />
             </button>
             {showPower && (
-              <PowerToggle on={powerOn} loading={powerLoading} onChange={(on) => void togglePower(on)} />
+              <PowerToggle on={powerOn} disabled={isTV && !tv} loading={powerLoading} onChange={(on) => void togglePower(on)} />
             )}
           </div>
         </div>

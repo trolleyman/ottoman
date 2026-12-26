@@ -1,5 +1,6 @@
 import { STARTER_RECENTS } from "./keyboardData";
 import { parseSettings } from "./trackpadSettings";
+import type { Layout, Monitor } from "./api";
 
 function readPreference(key: string): unknown {
   try {
@@ -31,4 +32,36 @@ export function loadRecentEmoji(): string[] {
   return [...new Set(saved.filter((value): value is string =>
     typeof value === "string" && value.length <= 64 && emojiSequence.test(value),
   ))].slice(0, 12);
+}
+
+/** What the desktop last looked like, so the remote opens with its screens and
+ *  layouts already listed instead of filling in as requests answer. */
+export interface DesktopSnapshot { monitors: Monitor[]; layouts: Layout[]; currentLayout: string }
+const SNAPSHOT_KEY = "ottoman-desktop-snapshot";
+
+/** Drop what may have changed since: power, volume, brightness and activity
+ *  are unknown until the device is asked again. */
+export function withoutLiveState(monitor: Monitor): Monitor {
+  const known = { ...monitor };
+  delete known.tv_state;
+  delete known.brightness;
+  delete known.active;
+  return known;
+}
+
+export function saveDesktopSnapshot({ monitors, layouts, currentLayout }: DesktopSnapshot): void {
+  // An unpaired TV can't be controlled, and without its state nothing says so.
+  const usable = monitors.filter(monitor => monitor.tv_state?.paired !== false);
+  savePreference(SNAPSHOT_KEY, { monitors: usable.map(withoutLiveState), layouts, currentLayout });
+}
+
+export function clearDesktopSnapshot(): void {
+  try { localStorage.removeItem(SNAPSHOT_KEY); } catch { /* nothing stored */ }
+}
+
+export function loadDesktopSnapshot(): DesktopSnapshot {
+  const saved = readPreference(SNAPSHOT_KEY) as Partial<DesktopSnapshot> | null | undefined;
+  const monitors = Array.isArray(saved?.monitors) ? saved.monitors.filter(item => typeof item?.edid === "string") : [];
+  const layouts = Array.isArray(saved?.layouts) ? saved.layouts.filter(item => typeof item?.id === "string" && Array.isArray(item.monitors)) : [];
+  return { monitors: monitors.map(withoutLiveState), layouts, currentLayout: typeof saved?.currentLayout === "string" ? saved.currentLayout : "" };
 }

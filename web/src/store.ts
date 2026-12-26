@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { describeApiError } from "./errors";
 import { OttomanClient, type StatusResponse, type Layout, type LayoutMonitor, type Monitor, type AudioSink, type MonitorSettingsRequest } from "./api";
 import { sortedLayouts, sortedMonitors } from "./utils";
+import { clearDesktopSnapshot, loadDesktopSnapshot, saveDesktopSnapshot } from "./preferences";
 
 export const client = new OttomanClient({
   WITH_CREDENTIALS: true,
@@ -162,6 +163,7 @@ function sameData(a: unknown, b: unknown): boolean {
 type Partialish = Partial<OttomanStore> | ((s: OttomanStore) => Partial<OttomanStore>);
 
 export const useStore = create<OttomanStore>((rawSet, get) => {
+  const remembered = loadDesktopSnapshot();
   // Polling re-fetches the same data every few seconds. Drop fields whose value
   // didn't change (keeping the old references) so an unchanged poll notifies
   // nobody, instead of re-rendering the whole remote - trackpad and keyboard
@@ -205,6 +207,7 @@ export const useStore = create<OttomanStore>((rawSet, get) => {
     await client.default.logout();
     client.request.config.TOKEN = undefined;
     get().stopPolling();
+    clearDesktopSnapshot();
     set({
       authed: false,
       agentStatus: "offline",
@@ -222,8 +225,8 @@ export const useStore = create<OttomanStore>((rawSet, get) => {
   agentLoading: false,
 
   // ── Layouts ───────────────────────────────────────────
-  layouts: [],
-  currentLayout: "",
+  layouts: remembered.layouts,
+  currentLayout: remembered.currentLayout,
   pendingLayout: "",
   layoutsLoading: false,
   layoutsError: null,
@@ -231,7 +234,7 @@ export const useStore = create<OttomanStore>((rawSet, get) => {
   layoutNotice: null,
 
   // ── Monitors ──────────────────────────────────────────
-  monitors: [],
+  monitors: remembered.monitors,
   monitorsLoading: false,
   monitorsError: null,
 
@@ -683,3 +686,11 @@ function patchTVState(
     ),
   }));
 }
+
+// Remember the desktop for the next time the remote opens. A failed or empty
+// fetch never replaces what is known.
+useStore.subscribe((state, previous) => {
+  if (state.monitors === previous.monitors && state.layouts === previous.layouts && state.currentLayout === previous.currentLayout) return;
+  if (!state.authed || (!state.monitors.length && !state.layouts.length)) return;
+  saveDesktopSnapshot(state);
+});
