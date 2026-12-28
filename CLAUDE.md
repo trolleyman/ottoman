@@ -199,8 +199,8 @@ renormalises the survivors (origin back to 0,0, primary promoted), and a layout
 whose only screen is the TV leaves the previous boot configuration alone rather
 than persisting an empty one.
 
-**Startup layout** (`internal/agent/startup_layout.go`): decided **once, at the
-login screen**, from which screens are switched on - TV off -> the monitors
+**Startup layout** (`internal/agent/startup_layout.go`): decided **at the login
+screen**, from which screens are switched on - TV off -> the monitors
 (Normal), TV on and monitors off -> the TV alone, both -> all of them (With
 TV), each resolved to the saved layout using exactly that monitor set. With
 every screen off (checked twice, since a monitor can be slow to answer), it
@@ -221,6 +221,23 @@ with no second switch. The session agent then only confirms it (switching
 only if prep couldn't), reconciles the TV back out of `monitors.xml` (restoring
 the pre-prep file for a TV-only login), and treats the controller's re-sent
 "on wake" layout as a no-op when it's the one just inherited.
+
+**Until login the greeter keeps that decision in step with the screen**
+(`internal/agent/login_watch.go`): the file always names the layout actually
+showing, including one GNOME switched to by itself, so logging in never moves
+the desktop to other screens (it's withdrawn if no saved layout matches). It
+also acts on changes, once two reads agree: a monitor appearing while the TV is
+on -> With TV, a TV switched off while in use -> the monitors. A layout
+requested at the login screen outranks an appearing monitor, but not its own TV
+going off. Monitors are followed by being connected, never by polling DDC/CI
+(it stutters the display, and some fail the read while on). The session never
+switches by itself.
+
+**Reverted switches** (`internal/agent/apply.go`): a monitor waking up drops off
+and re-appears, and Mutter may fall back to another configuration. So a switch
+that comes back `rolled-back` is applied once more after the monitors settle,
+unless a newer one was requested. The whole request must stay inside the
+controller's 10s client timeout (`retryCutoff`).
 
 **Choosing a layout for a machine that is off** (`internal/controller/pending.go`):
 the desktop can't be told anything while it's asleep, so the controller holds

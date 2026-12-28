@@ -24,9 +24,10 @@ import (
 // Which screens to use follows from which ones are switched on: the TV off
 // means the monitors (Normal), the TV on with the monitors off means the TV
 // alone, and everything on means all of them. With nothing switched on at all,
-// the TV is turned on and used: it's the only screen that can be. That is decided exactly once
-// per login screen, by the greeter agent, because it's the first thing on
-// screen after boot. The session inherits the decision instead of making its
+// the TV is turned on and used: it's the only screen that can be. The greeter
+// agent decides that when the login screen comes up, because it's the first
+// thing on screen after boot, and keeps the decision in step with the screen
+// until login (login_watch.go). The session inherits it instead of making its
 // own: `agent prepare-session` runs before GNOME Shell and installs the chosen
 // layout as the session's boot configuration, so the session's display server
 // comes up in it directly - no probe, and no second switch after login.
@@ -42,7 +43,6 @@ const (
 	// and group-readable by the user (see installGreeter), and on tmpfs, so a
 	// decision never outlives the boot it was made for.
 	loginScreenStateDir = "/run/ottoman"
-	loginScreenChoice   = loginScreenStateDir + "/login-screen-layout.json"
 
 	// tvConnectTimeout bounds the TCP connect that tells a TV that is
 	// listening from one that is off. A TV on the LAN answers in milliseconds.
@@ -71,6 +71,9 @@ const (
 	// only blink the screens.
 	carriedLayoutGrace = 2 * time.Minute
 )
+
+// loginScreenChoice is the decision's file. A variable so tests can move it.
+var loginScreenChoice = loginScreenStateDir + "/login-screen-layout.json"
 
 // startupChoice is the greeter's decision, as handed to the session.
 type startupChoice struct {
@@ -177,7 +180,9 @@ func (a *Agent) knownIdentities() []string {
 
 // chooseLoginScreenLayout is the greeter's startup decision (see the top of
 // this file). Falls back to matchSessionArrangement when no TV is involved.
-func (a *Agent) chooseLoginScreenLayout() {
+// It returns the connected screens it decided from, nil if it couldn't read
+// them, for runLoginScreen to notice later changes against.
+func (a *Agent) chooseLoginScreenLayout() []api.Monitor {
 	// A decision from an earlier login screen this boot must not be inherited
 	// by the next session if this one decides nothing.
 	if err := os.Remove(loginScreenChoice); err != nil && !os.IsNotExist(err) {
@@ -190,14 +195,14 @@ func (a *Agent) chooseLoginScreenLayout() {
 	if len(probes) == 0 {
 		time.Sleep(greeterSettle)
 		a.matchSessionArrangement()
-		return
+		return nil
 	}
 
 	time.Sleep(greeterSettle)
 	monitors, screens, err := a.readScreens(probes)
 	if err != nil {
 		log.Printf("Greeter: cannot read displays: %v", err)
-		return
+		return nil
 	}
 	tvs := make([]string, 0, len(probes))
 	for edid := range probes {
@@ -208,12 +213,12 @@ func (a *Agent) chooseLoginScreenLayout() {
 		time.Sleep(screensRecheck)
 		if monitors, screens, err = a.readScreens(a.probeTVs()); err != nil {
 			log.Printf("Greeter: cannot read displays: %v", err)
-			return
+			return nil
 		}
 		if tv, dark := tvToWake(screens, tvs); dark {
 			if monitors, screens, err = a.wakeTV(tv, screens); err != nil {
 				log.Printf("Greeter: every screen is off (screens: %s), and the TV can't be used: %v", describeScreens(screens), err)
-				return
+				return monitors
 			}
 		}
 	}
@@ -221,28 +226,29 @@ func (a *Agent) chooseLoginScreenLayout() {
 	set, ok := startupMonitorSet(screens)
 	if !ok {
 		log.Printf("Greeter: nothing to decide (screens: %s); leaving the login screen as-is", describeScreens(screens))
-		return
+		return monitors
 	}
 	layout, ok := layoutForSet(a.layouts, set, store.LoadCurrentLayout())
 	if !ok {
 		log.Printf("Greeter: no saved layout uses exactly %v (screens: %s); leaving the login screen as-is", set, describeScreens(screens))
-		return
+		return monitors
 	}
-	if a.explicitSwitch.Load() {
+	if a.switchSeq.Load() > 0 {
 		log.Printf("Greeter: a layout was requested while deciding; keeping it")
-		return
+		return monitors
 	}
 
 	if current, ok := a.layouts.GetClosest(monitors, layout.Id); ok && current == layout.Id {
 		log.Printf("Greeter: already in %q (screens: %s)", layoutLabel(layout), describeScreens(screens))
 	} else if err := a.displayMgr.ApplyLayoutConfig(layout); err != nil {
 		log.Printf("Greeter: failed to apply %q: %v", layoutLabel(layout), err)
-		return
+		return monitors
 	} else {
 		log.Printf("Greeter: switched to %q (screens: %s)", layoutLabel(layout), describeScreens(screens))
 	}
 	a.currentLayout = layout.Id
 	writeLoginScreenChoice(layout.Id)
+	return monitors
 }
 
 // probeTVs starts asking every configured TV whether it's on.
@@ -304,7 +310,7 @@ func (a *Agent) wakeTV(edid string, screens []screenPower) ([]api.Monitor, []scr
 	if _, ok := layoutForSet(a.layouts, []string{edid}, ""); !ok {
 		return nil, screens, errors.New("no saved layout uses only the TV")
 	}
-	if a.explicitSwitch.Load() {
+	if a.switchSeq.Load() > 0 {
 		return nil, screens, errors.New("a layout was requested meanwhile")
 	}
 	log.Printf("Greeter: every screen is off (screens: %s); turning on the TV", describeScreens(screens))
@@ -574,7 +580,7 @@ func (a *Agent) takeUpLoginScreenLayout() {
 	}
 	if current, ok := a.layouts.GetClosest(monitors, layout.Id); ok && current == layout.Id {
 		log.Printf("Startup: the session came up in the login screen's layout %q", layoutLabel(layout))
-	} else if a.explicitSwitch.Load() {
+	} else if a.switchSeq.Load() > 0 {
 		return
 	} else if err := a.displayMgr.ApplyLayoutConfig(layout); err != nil {
 		log.Printf("Startup: failed to apply the login screen's layout %q: %v", layoutLabel(layout), err)

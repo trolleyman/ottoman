@@ -129,6 +129,16 @@ func (m *Manager) Reachable(ctx context.Context, edid string) bool {
 	return c.Reachable(ctx)
 }
 
+// PanelOn is Reachable for callers that must tell a TV that says it's off from
+// one that couldn't be asked, which is an error here.
+func (m *Manager) PanelOn(ctx context.Context, edid string) (bool, error) {
+	c, err := m.controller(edid)
+	if err != nil {
+		return false, err
+	}
+	return c.panelOn(ctx)
+}
+
 // SetVolume sets a TV's absolute volume (0-100).
 func (m *Manager) SetVolume(ctx context.Context, edid string, v int) error {
 	c, err := m.controller(edid)
@@ -378,6 +388,12 @@ func (t *Controller) State(ctx context.Context) api.MonitorTVState {
 // merely connecting proves nothing); firmwares without that endpoint fall back
 // to "answers a lightweight request == on".
 func (t *Controller) Reachable(ctx context.Context) bool {
+	on, err := t.panelOn(ctx)
+	return err == nil && on
+}
+
+// panelOn asks the TV whether its panel is on.
+func (t *Controller) panelOn(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	on := false
@@ -393,7 +409,7 @@ func (t *Controller) Reachable(ctx context.Context) bool {
 		on = screenOn(state)
 		return nil
 	})
-	return err == nil && on
+	return on, err
 }
 
 func strPtr(s string) *string { return &s }

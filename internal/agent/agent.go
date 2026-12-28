@@ -55,9 +55,16 @@ type Agent struct {
 	currentLayout string
 	greeter       bool
 
-	// explicitSwitch is set once any layout switch is requested, so the
-	// startup decision never overrides one (see startup_layout.go).
-	explicitSwitch atomic.Bool
+	// switchSeq counts requested layout switches. The startup decision never
+	// overrides one (see startup_layout.go), and a retry or an automatic switch
+	// gives way to any that arrives meanwhile.
+	switchSeq atomic.Uint64
+	// applyMu serialises layout changes, so an automatic one can't interleave
+	// with a requested one. It also guards picked.
+	applyMu sync.Mutex
+	// picked is the layout last requested at the login screen that took effect;
+	// see login_watch.go.
+	picked string
 	// carried is the layout the session inherited from the login screen, and
 	// when; see alreadyCarried.
 	carriedMu sync.Mutex
@@ -435,7 +442,8 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 	}
 
 	layout := layouts[0]
-	a.explicitSwitch.Store(true)
+	started := time.Now()
+	seq := a.switchSeq.Add(1)
 
 	// The session just came up in this layout from the login screen; the
 	// controller re-sending a queued layout shouldn't blink the screens.
@@ -445,16 +453,9 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 		return api.SwitchLayout200JSONResponse{Success: true, CurrentLayout: layoutName, Message: &msg}, nil
 	}
 
-	// Prefer a backend that verifies the result: a display server accepting the
-	// configuration is not proof it stuck, so reporting a bare success can be
-	// misleading (it may be rolled back a second later, or have changed nothing).
-	result := display.LayoutApplyResult{Outcome: display.OutcomeUnverified}
-	var err error
-	if v, ok := a.displayMgr.(display.VerifyingManager); ok {
-		result, err = v.ApplyLayoutConfigVerified(layout)
-	} else {
-		err = a.displayMgr.ApplyLayoutConfig(layout)
-	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	result, err := a.applyVerified(layout, seq, started)
 	if err != nil {
 		log.Printf("Failed to apply layout: %v", err)
 		return api.SwitchLayout500JSONResponse{Code: 500, Error: err.Error()}, nil
@@ -469,8 +470,9 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 
 	a.currentLayout = layoutName
 	a.recordCurrentLayout(layout.Id)
-	if a.greeter {
+	if a.greeter && result.Outcome.Ok() {
 		// The login screen is where the session will start, whoever chose it.
+		a.picked = layout.Id
 		writeLoginScreenChoice(layout.Id)
 	}
 
@@ -1126,13 +1128,16 @@ func (a *Agent) Start() error {
 		}
 	}()
 
-	// The layout the machine comes up in is decided once, at the login screen,
-	// from which screens are switched on; the session inherits it rather than
-	// deciding again (see startup_layout.go). The session then keeps the TV out
+	// The layout the machine comes up in is decided at the login screen, from
+	// which screens are switched on, and kept in step with them until login (see
+	// login_watch.go); the session inherits it rather than deciding again (see
+	// startup_layout.go). The session then keeps the TV out
 	// of the persisted boot configuration - the login screen's choice was for
 	// this boot only - and prepares the layouts for the next login.
 	if a.greeter {
-		go a.chooseLoginScreenLayout()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go a.runLoginScreen(ctx)
 	} else {
 		go func() {
 			a.takeUpLoginScreenLayout()
