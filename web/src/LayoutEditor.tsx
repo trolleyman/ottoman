@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ArrowLeft, Check, Monitor as MonitorIcon, Plus, RotateCcw, ScanLine, Star, Trash2, X } from "lucide-react";
-import type { Layout, LayoutMonitor, Monitor } from "./api";
+import type { Layout, LayoutAudio, LayoutMonitor, Monitor } from "./api";
 import { MiniLayoutPreview } from "./MiniLayoutPreview";
 import { useStore } from "./store";
 import {
@@ -9,11 +9,13 @@ import {
 } from "./layoutGeometry";
 import { computeUniformScale, formatScalePercent } from "./utils";
 
-type Draft = { name: string; emoji: string; aliases: string[]; monitors: LayoutMonitor[] };
+type Draft = { name: string; emoji: string; aliases: string[]; monitors: LayoutMonitor[]; audio: LayoutAudio };
+/** An empty name leaves the sound alone. */
+const NO_AUDIO: LayoutAudio = { name: "", description: "" };
 type Status = { kind: "ok" | "warn" | "info"; text: string } | null;
 
 function draftOf(layout: Layout): Draft {
-  return { name: layout.name, emoji: layout.emoji ?? "", aliases: [...(layout.aliases ?? [])], monitors: layout.monitors.map((m) => ({ ...m })) };
+  return { name: layout.name, emoji: layout.emoji ?? "", aliases: [...(layout.aliases ?? [])], monitors: layout.monitors.map((m) => ({ ...m })), audio: layout.audio ? { name: layout.audio.name, description: layout.audio.description } : NO_AUDIO };
 }
 function sameDraft(a: Draft, b: Draft) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -117,6 +119,7 @@ function LayoutEditor({ layout, isCurrent, showBack, onBack, onDirtyChange, onDe
   layout: Layout; isCurrent: boolean; showBack: boolean; onBack: () => void; onDirtyChange: (dirty: boolean) => void; onDeleted: () => void;
 }) {
   const storeMonitors = useStore((s) => s.monitors);
+  const audioSinks = useStore((s) => s.audioSinks);
   const saveLayoutEdits = useStore((s) => s.saveLayoutEdits);
   const updateLayout = useStore((s) => s.updateLayout);
   const switchLayout = useStore((s) => s.switchLayout);
@@ -324,6 +327,21 @@ function LayoutEditor({ layout, isCurrent, showBack, onBack, onDirtyChange, onDe
           <NumberField label="Y" disabled={fieldsDisabled} value={current?.position_y ?? 0} onCommit={(y) => patchSelected({ position_y: y })} />
         </div>
       </div>
+
+      <label className="layout-field layout-audio">
+        <span className="layout-field-label">Audio output</span>
+        <select value={draft.audio.name} onChange={(e) => {
+          const sink = audioSinks.find((s) => s.name === e.target.value);
+          const audio = sink ? { name: sink.name, description: sink.description || sink.name } : base.audio.name === e.target.value ? base.audio : NO_AUDIO;
+          setStatus(null);
+          setDraft((d) => ({ ...d, audio }));
+        }}>
+          <option value="">Don't change</option>
+          {audioSinks.map((s) => <option key={s.name} value={s.name}>{s.description || s.name}</option>)}
+          {[base.audio, draft.audio].filter((a, i, all) => a.name && !audioSinks.some((s) => s.name === a.name) && all.findIndex((x) => x.name === a.name) === i)
+            .map((a) => <option key={a.name} value={a.name}>{a.description || a.name} (not connected)</option>)}
+        </select>
+      </label>
 
       <p className={`layout-status layout-status-${status?.kind ?? (problem ? "warn" : "info")}`} role="status" aria-live="polite">
         {status?.text ?? problem ?? (dirty ? "Unsaved changes." : " ")}

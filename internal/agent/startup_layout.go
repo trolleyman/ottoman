@@ -590,6 +590,7 @@ func (a *Agent) takeUpLoginScreenLayout() {
 	}
 	a.currentLayout = layout.Id
 	a.recordCurrentLayout(layout.Id)
+	go a.applyLayoutAudio(layout, a.switchSeq.Load())
 	a.carriedMu.Lock()
 	a.carried, a.carriedAt = layout.Id, time.Now()
 	a.carriedMu.Unlock()

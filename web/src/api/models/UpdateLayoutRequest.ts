@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { LayoutAudio } from './LayoutAudio';
 import type { LayoutMonitor } from './LayoutMonitor';
 export type UpdateLayoutRequest = {
     /**
@@ -28,5 +29,6 @@ export type UpdateLayoutRequest = {
      * Replacement monitor configuration (optional; unchanged if omitted). At least one monitor, each display at most once, positive resolution and scale, exactly one primary.
      */
     monitors?: Array<LayoutMonitor>;
+    audio?: LayoutAudio;
 };
 

@@ -20,6 +20,7 @@ export type { BootRequest } from './models/BootRequest';
 export type { BootResponse } from './models/BootResponse';
 export type { ErrorResponse } from './models/ErrorResponse';
 export type { Layout } from './models/Layout';
+export type { LayoutAudio } from './models/LayoutAudio';
 export type { LayoutMonitor } from './models/LayoutMonitor';
 export type { LayoutsResponse } from './models/LayoutsResponse';
 export { Modifier } from './models/Modifier';

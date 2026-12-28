@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { LayoutAudio } from './LayoutAudio';
 import type { LayoutMonitor } from './LayoutMonitor';
 export type Layout = {
     id: string;
@@ -9,5 +10,6 @@ export type Layout = {
     emoji?: string;
     aliases: Array<string>;
     monitors: Array<LayoutMonitor>;
+    audio?: LayoutAudio;
 };
 

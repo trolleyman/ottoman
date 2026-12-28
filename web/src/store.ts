@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { describeApiError } from "./errors";
-import { OttomanClient, type StatusResponse, type Layout, type LayoutMonitor, type Monitor, type AudioSink, type MonitorSettingsRequest } from "./api";
+import { OttomanClient, type StatusResponse, type Layout, type LayoutAudio, type LayoutMonitor, type Monitor, type AudioSink, type MonitorSettingsRequest } from "./api";
 import { sortedLayouts, sortedMonitors } from "./utils";
 import { clearDesktopSnapshot, loadDesktopSnapshot, saveDesktopSnapshot } from "./preferences";
 
@@ -130,7 +130,7 @@ interface OttomanStore {
    *  error message for the editor to show inline, or null on success. */
   saveLayoutEdits: (
     id: string,
-    edits: { name: string; emoji: string; aliases: string[]; monitors: LayoutMonitor[] },
+    edits: { name: string; emoji: string; aliases: string[]; monitors: LayoutMonitor[]; audio: LayoutAudio },
   ) => Promise<string | null>;
 
   // ── Power Actions ─────────────────────────────────────

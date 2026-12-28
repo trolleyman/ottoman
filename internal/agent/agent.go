@@ -470,6 +470,9 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 
 	a.currentLayout = layoutName
 	a.recordCurrentLayout(layout.Id)
+	if result.Outcome.Ok() {
+		go a.applyLayoutAudio(layout, seq)
+	}
 	if a.greeter && result.Outcome.Ok() {
 		// The login screen is where the session will start, whoever chose it.
 		a.picked = layout.Id
@@ -685,6 +688,7 @@ func (a *Agent) UpdateLayout(ctx context.Context, request api.UpdateLayoutReques
 		a.layouts.SetMonitors(id, monitors)
 	}
 
+	a.layouts.SetAudio(id, request.Body.Audio)
 	layout, _ := a.layouts.UpdateMeta(id, request.Body.Name, request.Body.Emoji, request.Body.Aliases)
 
 	if err := a.saveLayouts(); err != nil {

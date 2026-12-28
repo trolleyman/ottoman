@@ -742,6 +742,7 @@ func (s *SimulatedController) UpdateLayout(ctx context.Context, request api.Upda
 		s.layouts.SetMonitors(id, monitors)
 	}
 
+	s.layouts.SetAudio(id, request.Body.Audio)
 	layout, _ := s.layouts.UpdateMeta(id, request.Body.Name, request.Body.Emoji, request.Body.Aliases)
 	log.Printf("[SIM] Updated layout %q (%s)", layout.Name, layout.Id)
 

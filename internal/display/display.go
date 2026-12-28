@@ -378,6 +378,20 @@ func (s *Layouts) AliasOwner(alias, exceptID string) string {
 	return ""
 }
 
+// SetAudio sets the audio output a layout switches to; nil leaves it alone and
+// an empty name clears it.
+func (s *Layouts) SetAudio(id string, audio *api.LayoutAudio) {
+	layout, ok := s.layouts[id]
+	if !ok || audio == nil {
+		return
+	}
+	layout.Audio = nil
+	if audio.Name != "" {
+		layout.Audio = audio
+	}
+	s.layouts[id] = layout
+}
+
 // UpdateMeta updates a layout's editable metadata (name, emoji, aliases) in
 // place, preserving its monitors. Any nil field is left unchanged; a non-nil
 // emoji of "" clears it. Returns the updated layout and whether it existed.

@@ -141,7 +141,7 @@ up until the affected component restarts.
 | `/api/layouts/switch` | `POST` | Switch to specified layout (controller: queued when the agent is down, `queued: true`) |
 | `/api/layouts/save-current` | `POST` | Save the current layout as a new layout |
 | `/api/layouts/remove` | `POST` | Remove the specified layout |
-| `/api/layouts/update` | `POST` | Update a layout's name, emoji, aliases, and monitors (or re-capture them) |
+| `/api/layouts/update` | `POST` | Update a layout's name, emoji, aliases, audio output, and monitors (or re-capture them) |
 | `/api/monitors` | `GET` | Get all monitors (control backend, capabilities, brightness, visibility, live TV state, supported modes) |
 | `/api/monitors/brightness` | `POST` | Set a monitor's brightness (DDC or TV backend) |
 | `/api/monitors/power` | `POST` | Turn a monitor on/off (DDC standby, or TV WoL/SSAP) |
@@ -232,6 +232,13 @@ requested at the login screen outranks an appearing monitor, but not its own TV
 going off. Monitors are followed by being connected, never by polling DDC/CI
 (it stutters the display, and some fail the read while on). The session never
 switches by itself.
+
+**Layout audio output** (`internal/agent/layout_audio.go`): a layout can name the
+PipeWire sink (`audio`, by stable `node.name`) that becomes the default when it's
+applied or taken up at login. Unset leaves the sound alone. The session agent
+retries for about 10s, since a TV's sink can appear late, then gives up without
+failing the switch. The controller re-encodes layouts, so a new layout field
+needs the Pi redeployed too or it is dropped on the way through.
 
 **Reverted switches** (`internal/agent/apply.go`): a monitor waking up drops off
 and re-appears, and Mutter may fall back to another configuration. So a switch

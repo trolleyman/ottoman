@@ -1065,6 +1065,14 @@ components:
         primary: { type: boolean }
         scale: { type: number, format: double, description: "logical scale factor (1 = 100%, 2 = 200%, 1.5 = 150% fractional)" }
 
+    # A layout's audio output: the sink made default when the layout is applied.
+    LayoutAudio:
+      type: object
+      required: [name, description]
+      properties:
+        name: { type: string, description: "Stable sink name, as listed by /api/audio/sinks" }
+        description: { type: string, description: "Display name, for when the output isn't connected" }
+
     Layout:
       type: object
       required: [id, name, monitors, aliases]
@@ -1079,6 +1087,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LayoutMonitor'
+        # Omitted leaves the audio output alone.
+        audio: { $ref: '#/components/schemas/LayoutAudio' }
 
     LayoutsResponse:
       type: object
@@ -1214,6 +1224,9 @@ components:
             At least one monitor, each display at most once, positive
             resolution and scale, exactly one primary.
           items: { $ref: '#/components/schemas/LayoutMonitor' }
+        # Replacement audio output (optional; unchanged if omitted, an empty
+        # name clears it).
+        audio: { $ref: '#/components/schemas/LayoutAudio' }
 
     UpdateLayoutResponse:
       type: object

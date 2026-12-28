@@ -371,10 +371,20 @@ type ErrorResponse struct {
 // Layout defines model for Layout.
 type Layout struct {
 	Aliases  []string        `json:"aliases"`
+	Audio    *LayoutAudio    `json:"audio,omitempty"`
 	Emoji    *string         `json:"emoji,omitempty"`
 	Id       string          `json:"id"`
 	Monitors []LayoutMonitor `json:"monitors"`
 	Name     string          `json:"name"`
+}
+
+// LayoutAudio defines model for LayoutAudio.
+type LayoutAudio struct {
+	// Description Display name, for when the output isn't connected
+	Description string `json:"description"`
+
+	// Name Stable sink name, as listed by /api/audio/sinks
+	Name string `json:"name"`
 }
 
 // LayoutMonitor defines model for LayoutMonitor.
@@ -808,7 +818,8 @@ type TrackpadMessageTextWatchType string
 // UpdateLayoutRequest defines model for UpdateLayoutRequest.
 type UpdateLayoutRequest struct {
 	// Aliases Replacement alias list (optional; unchanged if omitted)
-	Aliases *[]string `json:"aliases,omitempty"`
+	Aliases *[]string    `json:"aliases,omitempty"`
+	Audio   *LayoutAudio `json:"audio,omitempty"`
 
 	// CaptureMonitors Replace the layout's monitor configuration with the display setup that is active right now, keeping its id, name, emoji and aliases. Lets an existing layout be re-captured after adjusting the displays, instead of having to delete it and save a new one.
 	CaptureMonitors *bool `json:"capture_monitors,omitempty"`
