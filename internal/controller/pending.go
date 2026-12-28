@@ -29,6 +29,12 @@ import (
 // made and forgotten last night doesn't hijack tomorrow's boot.
 const pendingTTL = 15 * time.Minute
 
+// defaultPendingRefusedFor is how long to keep trying once the desktop is up
+// and has refused the layout, usually because one of its monitors is off. Long
+// enough to switch that monitor on, short enough that the screens don't change
+// under someone who has settled on something else.
+const defaultPendingRefusedFor = time.Minute
+
 // defaultPendingPollInterval is how often the armed orchestrator asks whether
 // the agent is up. Cheap: one request, and only while something is queued. Per
 // controller (c.pendingPollInterval) so a test can shorten its own without
@@ -42,6 +48,8 @@ type pendingLayout struct {
 
 	id      string    // layout id/alias, "" when nothing is queued
 	expires time.Time // when the choice lapses
+	seq     uint64    // counts choices, so finishing one can't drop a newer one
+	refused time.Time // when the desktop first refused it, zero if it hasn't
 
 	// greeterDone records that the login-screen agent has already had the
 	// layout applied. The GDM greeter and the user session serve the same API
@@ -61,6 +69,8 @@ func (p *pendingLayout) arm(id string, now time.Time) bool {
 	defer p.mu.Unlock()
 	p.id = id
 	p.expires = now.Add(pendingTTL)
+	p.seq++
+	p.refused = time.Time{}
 	p.greeterDone = false
 	if p.running {
 		return false
@@ -79,21 +89,65 @@ func (p *pendingLayout) get(now time.Time) string {
 	return p.id
 }
 
-// clear drops the queued layout and stops the orchestrator.
-func (p *pendingLayout) clear() {
+// next returns the queued layout and which choice it is, for the orchestrator.
+// With nothing left to do it reports false and marks the orchestrator stopped,
+// in one step so that a choice made at that moment starts a new one.
+func (p *pendingLayout) next(now time.Time) (id string, seq uint64, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.id = ""
-	p.greeterDone = false
-	p.running = false
+	if p.id != "" && now.After(p.expires) {
+		log.Printf("Queued layout %q lapsed before it could be applied", p.id)
+		p.id = ""
+	}
+	if p.id == "" {
+		p.running = false
+		return "", 0, false
+	}
+	return p.id, p.seq, true
 }
 
-// markGreeterApplied records that the login screen got the layout; the session
-// still needs it.
-func (p *pendingLayout) markGreeterApplied() {
+// cancel drops whatever is queued and returns it.
+func (p *pendingLayout) cancel() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.greeterDone = true
+	id := p.id
+	p.id = ""
+	return id
+}
+
+// finish drops choice seq, unless it has been replaced since.
+func (p *pendingLayout) finish(seq uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.seq == seq {
+		p.id = ""
+	}
+}
+
+// markRefused records that a running desktop refused choice seq. first is true
+// the first time, and giveUp once it has been refusing for longer than limit.
+func (p *pendingLayout) markRefused(seq uint64, now time.Time, limit time.Duration) (first, giveUp bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.seq != seq {
+		return false, false
+	}
+	if p.refused.IsZero() {
+		p.refused = now
+		return true, false
+	}
+	return false, now.Sub(p.refused) >= limit
+}
+
+// markGreeterApplied records that the login screen got choice seq; the session
+// still needs it.
+func (p *pendingLayout) markGreeterApplied(seq uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.seq == seq {
+		p.greeterDone = true
+		p.refused = time.Time{}
+	}
 }
 
 // needsApply reports whether the agent that just answered should be sent the
@@ -125,15 +179,15 @@ func (c *Controller) queueLayout(id string) {
 // it so the login screen lands on the right display, and the session agent gets
 // it again when it takes over, because Mutter restores the session's own layout
 // on login regardless of what the greeter did.
+//
+// A desktop that is up but refuses the layout gets pendingRefusedFor to accept
+// it; one that can't be reached is waited for until the choice lapses.
 func (c *Controller) applyPendingWhenUp() {
-	defer c.pending.clear()
-
 	for {
 		time.Sleep(c.pendingPollInterval)
 
-		id := c.pending.get(time.Now())
-		if id == "" {
-			log.Printf("Queued layout lapsed before the desktop came up")
+		id, seq, ok := c.pending.next(time.Now())
+		if !ok {
 			return
 		}
 
@@ -147,18 +201,29 @@ func (c *Controller) applyPendingWhenUp() {
 		}
 
 		if err := c.requestAgentLayout(id); err != nil {
-			log.Printf("Queued layout %q failed to apply: %v", id, err)
+			var refusal *layoutRefusedError
+			if !errors.As(err, &refusal) {
+				continue // went away again, e.g. handing over to the session
+			}
+			first, giveUp := c.pending.markRefused(seq, time.Now(), c.pendingRefusedFor)
+			switch {
+			case refusal.permanent() || giveUp:
+				log.Printf("Queued layout %q dropped, the desktop can't use it: %v", id, err)
+				c.pending.finish(seq)
+			case first:
+				log.Printf("Queued layout %q refused, trying for another %s: %v", id, c.pendingRefusedFor, err)
+			}
 			continue
 		}
 		if greeter {
 			// The login screen is on the right display now; the session will
 			// come up on Mutter's own config, so stay armed for it.
 			log.Printf("Queued layout %q applied to the login screen; still waiting for the session", id)
-			c.pending.markGreeterApplied()
+			c.pending.markGreeterApplied(seq)
 			continue
 		}
 		log.Printf("Queued layout %q applied", id)
-		return
+		c.pending.finish(seq)
 	}
 }
 
@@ -180,6 +245,21 @@ func (c *Controller) agentStatus() (api.StatusResponse, bool) {
 	return status, err == nil
 }
 
+// layoutRefusedError is the desktop answering that it won't switch, as opposed
+// to not answering.
+type layoutRefusedError struct {
+	status  int
+	message string
+}
+
+func (e *layoutRefusedError) Error() string { return e.message }
+
+// permanent reports whether asking again is pointless: no such layout, or an
+// ambiguous name.
+func (e *layoutRefusedError) permanent() bool {
+	return e.status == http.StatusNotFound || e.status == http.StatusBadRequest
+}
+
 // requestAgentLayout asks the agent to switch layout.
 func (c *Controller) requestAgentLayout(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -188,7 +268,7 @@ func (c *Controller) requestAgentLayout(id string) error {
 		_, err := proxyRequest(ctx, c, "POST", "/api/layouts/switch", mustJSON(map[string]string{"layout": id}),
 			func(resp *http.Response) (struct{}, error) {
 				if resp.StatusCode != http.StatusOK {
-					return struct{}{}, errors.New(agentErrorMessage(resp, http.StatusText(resp.StatusCode)))
+					return struct{}{}, &layoutRefusedError{resp.StatusCode, agentErrorMessage(resp, http.StatusText(resp.StatusCode))}
 				}
 				return struct{}{}, nil
 			})

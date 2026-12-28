@@ -61,6 +61,7 @@ type Controller struct {
 	// orchestrator checks, while one is armed.
 	pending             pendingLayout
 	pendingPollInterval time.Duration
+	pendingRefusedFor   time.Duration // see defaultPendingRefusedFor
 
 	// localTV caches each mirrored TV's live state for the agent-down
 	// /api/monitors fallback, refreshed in the background (see tv.go).
@@ -189,6 +190,7 @@ func New(config *config.ControllerConfig) (*Controller, error) {
 		localIP:       getOutboundIP(),
 
 		pendingPollInterval: defaultPendingPollInterval,
+		pendingRefusedFor:   defaultPendingRefusedFor,
 	}
 
 	if socket := config.Agent.Socket; socket != "" {
@@ -514,6 +516,13 @@ func (c *Controller) withPending(l api.LayoutsResponse) api.LayoutsResponse {
 // phone while the machine is off (or still booting) is a statement of where it
 // should come up, not a request that has failed.
 func (c *Controller) SwitchLayout(ctx context.Context, request api.SwitchLayoutRequestObject) (api.SwitchLayoutResponseObject, error) {
+	// The newer choice wins, or the queued one would undo it at login. Dropped
+	// before sending, so the queue can't get in while the switch is under way.
+	if request.Body != nil && request.Body.Layout != "" {
+		if old := c.pending.cancel(); old != "" {
+			log.Printf("Queued layout %q dropped: %q was chosen instead", old, request.Body.Layout)
+		}
+	}
 	body, _ := json.Marshal(request.Body)
 	resp, err := c.switchLayoutOnAgent(ctx, body)
 	if err == nil {

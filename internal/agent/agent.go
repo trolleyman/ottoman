@@ -458,6 +458,9 @@ func (a *Agent) SwitchLayout(ctx context.Context, request api.SwitchLayoutReques
 	result, err := a.applyVerified(layout, seq, started)
 	if err != nil {
 		log.Printf("Failed to apply layout: %v", err)
+		// Nothing changed, so it doesn't count as a choice: the login screen
+		// would otherwise not turn the TV on when every screen is off.
+		a.switchSeq.CompareAndSwap(seq, seq-1)
 		return api.SwitchLayout500JSONResponse{Code: 500, Error: err.Error()}, nil
 	}
 

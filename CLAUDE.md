@@ -255,7 +255,10 @@ optional `layout`, and the queued id comes back as `pending_layout` on
 once to the GDM greeter (so the login screen lands on the right display) and
 again to the session agent when it takes over, since Mutter restores the
 session's own config on login - the agent's status carries `greeter` so the
-controller can tell them apart. The choice lapses after 15 minutes. The
+controller can tell them apart. The choice lapses after 15 minutes, or a minute
+after a running desktop first refuses it (a monitor in it is off), and choosing
+another layout replaces it. A refused switch doesn't count as a choice on the
+agent, so the login screen still turns the TV on when every screen is off. The
 controller also **mirrors the agent's layouts** (`controller-layouts.json`,
 polled every 30s) and serves them when the agent is down, so the list is still
 there when you need to pick where the machine comes back up. This is the

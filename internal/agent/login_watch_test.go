@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ type fakeDisplay struct {
 	applied   []string
 	outcomes  []display.LayoutApplyOutcome
 	onApply   func()
+	err       error // fails every apply
 }
 
 func (d *fakeDisplay) ListMonitors() ([]api.Monitor, error) {
@@ -44,6 +46,9 @@ func (d *fakeDisplay) ApplyLayoutConfig(l api.Layout) error {
 
 func (d *fakeDisplay) ApplyLayoutConfigVerified(l api.Layout) (display.LayoutApplyResult, error) {
 	d.applied = append(d.applied, l.Id)
+	if d.err != nil {
+		return display.LayoutApplyResult{}, d.err
+	}
 	if d.onApply != nil {
 		d.onApply()
 	}
@@ -241,5 +246,24 @@ func TestRevertedLayoutIsRetriedOnce(t *testing.T) {
 				t.Errorf("got %v after %d applies (err %v), want %v after %d", got.Outcome, len(d.applied), err, tc.want, tc.applies)
 			}
 		})
+	}
+}
+
+func TestAFailedSwitchIsNotAChoice(t *testing.T) {
+	a, d, _ := loginScreenAgent(t, tvID, leftID)
+	d.err = errors.New("layout monitor is not connected")
+	resp, err := a.SwitchLayout(context.Background(), api.SwitchLayoutRequestObject{Body: &api.SwitchLayoutJSONRequestBody{Layout: "normal"}})
+	if _, refused := resp.(api.SwitchLayout500JSONResponse); err != nil || !refused {
+		t.Fatalf("SwitchLayout = %T, %v; want a 500", resp, err)
+	}
+	// Counting it would stop the login screen from turning the TV on.
+	if got := a.switchSeq.Load(); got != 0 {
+		t.Errorf("switchSeq = %d after a failed switch, want 0", got)
+	}
+
+	d.err = nil
+	pick(t, a, "tv")
+	if got := a.switchSeq.Load(); got != 1 {
+		t.Errorf("switchSeq = %d after a switch that worked, want 1", got)
 	}
 }

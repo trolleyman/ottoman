@@ -36,12 +36,17 @@ func TestPendingLayoutArmAndClear(t *testing.T) {
 		t.Errorf("get = %q, want the replacement", got)
 	}
 
-	p.clear()
+	if got := p.cancel(); got != "desk" {
+		t.Errorf("cancel = %q, want desk", got)
+	}
 	if got := p.get(now); got != "" {
-		t.Errorf("get after clear = %q, want empty", got)
+		t.Errorf("get after cancel = %q, want empty", got)
+	}
+	if _, _, ok := p.next(now); ok {
+		t.Error("next after cancel still had something to apply")
 	}
 	if started := p.arm("tv", now); !started {
-		t.Error("arm after clear did not restart the orchestrator")
+		t.Error("arm after the orchestrator stopped did not restart the orchestrator")
 	}
 }
 
@@ -67,7 +72,7 @@ func TestPendingLayoutGreeterHandover(t *testing.T) {
 	if !p.needsApply(true) {
 		t.Error("needsApply(greeter) = false before the greeter had it")
 	}
-	p.markGreeterApplied()
+	p.markGreeterApplied(p.seq)
 	if p.needsApply(true) {
 		t.Error("needsApply(greeter) = true again; the greeter would be re-applied on every poll")
 	}
@@ -263,6 +268,13 @@ type fakeAgent struct {
 	mu       sync.Mutex
 	greeter  bool
 	switches []string
+	refuse   int // answer switches with this status instead, 0 for not at all
+}
+
+func (f *fakeAgent) setRefuse(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refuse = status
 }
 
 func (f *fakeAgent) setGreeter(v bool) {
@@ -291,8 +303,14 @@ func (f *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.switches = append(f.switches, body.Layout)
+		refuse := f.refuse
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if refuse != 0 {
+			w.WriteHeader(refuse)
+			_ = json.NewEncoder(w).Encode(api.ErrorResponse{Code: refuse, Error: "monitor is not connected"})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(api.SwitchLayoutResponse{Success: true, CurrentLayout: body.Layout})
 	default:
 		http.NotFound(w, r)
@@ -330,6 +348,94 @@ func TestQueuedLayoutAppliesToTheLoginScreenThenTheSession(t *testing.T) {
 
 	if got := agent.applied(); got[0] != "tv" || got[1] != "tv" {
 		t.Errorf("applied %v, want tv to both the login screen and the session", got)
+	}
+}
+
+// newQueueTest is a controller with a fast queue in front of a fake agent.
+func newQueueTest(t *testing.T, agent *fakeAgent, refusedFor time.Duration) *Controller {
+	t.Helper()
+	srv := httptest.NewServer(agent)
+	t.Cleanup(srv.Close)
+	c := newTestController(t, srv.URL)
+	c.pendingPollInterval = 5 * time.Millisecond
+	c.pendingRefusedFor = refusedFor
+	return c
+}
+
+func TestQueuedLayoutIsDroppedWhenTheDesktopKeepsRefusing(t *testing.T) {
+	agent := &fakeAgent{greeter: true, refuse: http.StatusInternalServerError}
+	c := newQueueTest(t, agent, 60*time.Millisecond)
+	c.queueLayout("normal")
+
+	waitFor(t, func() bool { return c.PendingLayout() == "" })
+	n := len(agent.applied())
+	if n < 2 {
+		t.Errorf("tried %d times, want a few in case the monitor is switched on", n)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := len(agent.applied()); got != n {
+		t.Errorf("tried %d more times after giving up", got-n)
+	}
+}
+
+func TestQueuedLayoutAppliesOnceTheMonitorIsOn(t *testing.T) {
+	agent := &fakeAgent{refuse: http.StatusInternalServerError}
+	c := newQueueTest(t, agent, time.Minute)
+	c.queueLayout("normal")
+
+	waitFor(t, func() bool { return len(agent.applied()) >= 2 })
+	if got := c.PendingLayout(); got != "normal" {
+		t.Fatalf("PendingLayout = %q while still trying, want normal", got)
+	}
+	agent.setRefuse(0)
+	waitFor(t, func() bool { return c.PendingLayout() == "" })
+}
+
+func TestQueuedLayoutThatDoesNotExistIsDroppedAtOnce(t *testing.T) {
+	agent := &fakeAgent{refuse: http.StatusNotFound}
+	c := newQueueTest(t, agent, time.Minute)
+	c.queueLayout("gone")
+
+	waitFor(t, func() bool { return c.PendingLayout() == "" })
+	if got := agent.applied(); len(got) != 1 {
+		t.Errorf("tried %d times, want one", len(got))
+	}
+}
+
+func TestChoosingALayoutReplacesTheQueuedOne(t *testing.T) {
+	agent := &fakeAgent{greeter: true}
+	c := newQueueTest(t, agent, time.Minute)
+	c.queueLayout("normal")
+	waitFor(t, func() bool { return len(agent.applied()) == 1 })
+
+	if _, err := c.SwitchLayout(t.Context(), api.SwitchLayoutRequestObject{
+		Body: &api.SwitchLayoutJSONRequestBody{Layout: "tv"},
+	}); err != nil {
+		t.Fatalf("SwitchLayout: %v", err)
+	}
+	if got := c.PendingLayout(); got != "" {
+		t.Errorf("PendingLayout = %q, want it dropped for the newer choice", got)
+	}
+	agent.setGreeter(false)
+	time.Sleep(50 * time.Millisecond)
+	if got := agent.applied(); len(got) != 2 || got[1] != "tv" {
+		t.Errorf("switches = %v, want the session left in the newer choice", got)
+	}
+}
+
+func TestFinishingAChoiceKeepsANewerOne(t *testing.T) {
+	var p pendingLayout
+	now := time.Now()
+	p.arm("normal", now)
+	_, seq, _ := p.next(now)
+	p.arm("tv", now) // chosen while "normal" was being sent
+	p.finish(seq)
+	p.markGreeterApplied(seq)
+	if got := p.get(now); got != "tv" {
+		t.Errorf("get = %q, want the newer choice kept", got)
+	}
+	if !p.needsApply(true) {
+		t.Error("the newer choice was marked as applied to the login screen")
 	}
 }
 
